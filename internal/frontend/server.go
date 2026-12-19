@@ -395,5 +395,8 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func newID() string {
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
-	return hex.EncodeToString(raw[:])
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	encoded := hex.EncodeToString(raw[:])
+	return encoded[0:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:32]
 }

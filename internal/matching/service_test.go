@@ -3,6 +3,8 @@ package matching_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -29,21 +31,30 @@ func TestServiceSyncMatch(t *testing.T) {
 		pollDone <- task
 	}()
 
-	var matched bool
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	for svc.WaiterCount(models.QueueIndexing) == 0 {
+		if ctx.Err() != nil {
+			t.Fatalf("timed out waiting for poller registration")
+		}
+		runtime.Gosched()
+	}
+
+	var (
+		matched bool
+		wantID  string
+	)
+	for attempt := 0; attempt < 50 && !matched; attempt++ {
+		wantID = fmt.Sprintf("task-sync-%d", attempt)
 		ok, err := svc.Enqueue(ctx, models.Task{
-			ID:        "task-sync",
+			ID:        wantID,
 			QueueName: models.QueueIndexing,
 		})
 		if err != nil {
 			t.Fatalf("enqueue failed: %v", err)
 		}
-		if ok {
-			matched = true
-			break
+		matched = ok
+		if !matched {
+			runtime.Gosched()
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	if !matched {
 		t.Fatalf("expected synchronous handoff")
@@ -51,8 +62,8 @@ func TestServiceSyncMatch(t *testing.T) {
 
 	select {
 	case task := <-pollDone:
-		if task.ID != "task-sync" {
-			t.Fatalf("got task %q want task-sync", task.ID)
+		if task.ID != wantID {
+			t.Fatalf("got task %q want %q", task.ID, wantID)
 		}
 	case err := <-pollErr:
 		t.Fatalf("poll failed: %v", err)
@@ -94,5 +105,28 @@ func TestServicePollCanceled(t *testing.T) {
 	_, err := svc.Poll(ctx, models.QueueReflection)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got error %v want context.DeadlineExceeded", err)
+	}
+}
+
+func TestServiceRequeuePersistsSyncMatchedTask(t *testing.T) {
+	store := memory.NewStore()
+	svc := matching.NewService(store)
+	ctx := context.Background()
+
+	task := models.Task{
+		ID:        "task-sync-retry",
+		QueueName: models.QueueIndexing,
+		Payload:   map[string]any{"memory_id": "m-1"},
+	}
+	if err := svc.Requeue(ctx, task, 1, time.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatalf("requeue failed: %v", err)
+	}
+
+	claimed, err := svc.Poll(ctx, models.QueueIndexing)
+	if err != nil {
+		t.Fatalf("poll failed: %v", err)
+	}
+	if claimed.ID != task.ID || claimed.RetryCount != 1 {
+		t.Fatalf("got task %+v want id=%s retry_count=1", claimed, task.ID)
 	}
 }

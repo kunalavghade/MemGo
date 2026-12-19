@@ -14,7 +14,7 @@ type TaskRepository interface {
 	Enqueue(ctx context.Context, task models.Task) error
 	ClaimNext(ctx context.Context, queueName string) (models.Task, error)
 	Complete(ctx context.Context, taskID string) error
-	Requeue(ctx context.Context, taskID string, retryCount int, availableAt time.Time) error
+	Requeue(ctx context.Context, task models.Task, retryCount int, availableAt time.Time) error
 }
 
 type waiter struct {
@@ -102,11 +102,17 @@ func (s *Service) Complete(ctx context.Context, taskID string) error {
 	return s.repo.Complete(ctx, taskID)
 }
 
-func (s *Service) Requeue(ctx context.Context, taskID string, retryCount int, availableAt time.Time) error {
-	if taskID == "" {
-		return fmt.Errorf("task id is required: %w", models.ErrInvalidInput)
+func (s *Service) Requeue(ctx context.Context, task models.Task, retryCount int, availableAt time.Time) error {
+	if task.ID == "" || task.QueueName == "" {
+		return fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
 	}
-	return s.repo.Requeue(ctx, taskID, retryCount, availableAt)
+	task.Status = models.TaskStatusPending
+	task.RetryCount = retryCount
+	task.AvailableAt = availableAt
+	if task.CreatedAt.IsZero() {
+		task.CreatedAt = s.now()
+	}
+	return s.repo.Requeue(ctx, task, retryCount, availableAt)
 }
 
 func (s *Service) trySyncMatch(task models.Task) bool {
@@ -127,6 +133,12 @@ func (s *Service) trySyncMatch(task models.Task) bool {
 	}
 	s.setWaitersLocked(task.QueueName, queue)
 	return false
+}
+
+func (s *Service) WaiterCount(queueName string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.waiters[queueName])
 }
 
 func (s *Service) addWaiter(queueName string, w *waiter) {

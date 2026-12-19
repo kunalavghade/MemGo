@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS memories (
     id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
@@ -16,6 +18,7 @@ CREATE TABLE IF NOT EXISTS memories (
 );
 
 CREATE INDEX IF NOT EXISTS idx_memories_tenant_type ON memories (tenant_id, memory_type);
+CREATE INDEX IF NOT EXISTS idx_memories_content_tsv ON memories USING GIN (to_tsvector('english', content));
 
 CREATE TABLE IF NOT EXISTS memory_embeddings (
     memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,

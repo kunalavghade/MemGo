@@ -102,7 +102,7 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			_ = r.matching.Requeue(context.Background(), task.ID, task.RetryCount, time.Now().UTC())
+			_ = r.matching.Requeue(context.Background(), task, task.RetryCount, time.Now().UTC())
 			return
 		}
 
@@ -137,7 +137,7 @@ func (r *Runner) execute(ctx context.Context, task models.Task, handler Handler)
 	availableAt := time.Now().UTC().Add(delay)
 	requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if requeueErr := r.matching.Requeue(requeueCtx, task.ID, nextRetry, availableAt); requeueErr != nil {
+	if requeueErr := r.matching.Requeue(requeueCtx, task, nextRetry, availableAt); requeueErr != nil {
 		r.opts.Logger.Error("requeue task failed", "task_id", task.ID, "queue", task.QueueName, "error", requeueErr)
 	}
 }

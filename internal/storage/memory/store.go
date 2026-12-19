@@ -190,15 +190,16 @@ func (s *Store) Complete(_ context.Context, taskID string) error {
 	return nil
 }
 
-func (s *Store) Requeue(_ context.Context, taskID string, retryCount int, availableAt time.Time) error {
+func (s *Store) Requeue(_ context.Context, task models.Task, retryCount int, availableAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if task, ok := s.tasks[taskID]; ok {
-		task.Status = models.TaskStatusPending
-		task.RetryCount = retryCount
-		task.AvailableAt = availableAt
-		s.tasks[taskID] = task
+	if _, exists := s.tasks[task.ID]; !exists {
+		s.taskSeq = append(s.taskSeq, task.ID)
 	}
+	task.Status = models.TaskStatusPending
+	task.RetryCount = retryCount
+	task.AvailableAt = availableAt
+	s.tasks[task.ID] = task
 	return nil
 }
 

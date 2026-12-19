@@ -20,8 +20,20 @@ import (
 	"github.com/kunalavghade/MemGo/internal/models"
 	"github.com/kunalavghade/MemGo/internal/storage"
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
+	"github.com/kunalavghade/MemGo/internal/storage/postgres"
 	"github.com/kunalavghade/MemGo/internal/worker"
 )
+
+type runtimeDeps struct {
+	metadata storage.MetadataStore
+	vector   storage.VectorStore
+	lexical  storage.LexicalStore
+	graph    storage.GraphStore
+	events   history.EventRepository
+	tasks    matching.TaskRepository
+	profile  storage.Profile
+	closeFn  func()
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -54,26 +66,22 @@ func run(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 
-	memStore := memory.NewStore()
-	historySvc := history.NewService(memStore)
-	matchingSvc := matching.NewService(memStore)
-	lexical := &memoryLexicalAdapter{store: memStore}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	router, err := storage.NewRouter(cfg.DefaultProfile, []storage.Profile{
-		{
-			Name:      cfg.DefaultProfile,
-			Vector:    storage.BackendConfig{Provider: "in-memory", Metric: storage.MetricCosine},
-			Lexical:   storage.BackendConfig{Provider: "in-memory"},
-			Graph:     storage.BackendConfig{Provider: "in-memory"},
-			Isolation: storage.IsolationSharedFilter,
-		},
-	}, nil)
+	deps, err := initRuntimeDeps(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer deps.closeFn()
+
+	historySvc := history.NewService(deps.events)
+	matchingSvc := matching.NewService(deps.tasks)
+
+	router, err := storage.NewRouter(cfg.DefaultProfile, []storage.Profile{deps.profile}, nil)
 	if err != nil {
 		return fmt.Errorf("initializing storage router: %w", err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
@@ -88,11 +96,11 @@ func run(args []string, logger *slog.Logger) error {
 		runner.Register(models.QueueIndexing, func(taskCtx context.Context, task models.Task) error {
 			tenantID, _ := task.Payload["tenant_id"].(string)
 			memoryID, _ := task.Payload["memory_id"].(string)
-			mem, err := memStore.GetByID(taskCtx, tenantID, memoryID)
+			mem, err := deps.metadata.GetByID(taskCtx, tenantID, memoryID)
 			if err != nil {
 				return err
 			}
-			return lexical.UpsertBatch(taskCtx, tenantID, []models.LexicalDoc{{
+			return deps.lexical.UpsertBatch(taskCtx, tenantID, []models.LexicalDoc{{
 				MemoryID:   mem.ID,
 				TenantID:   mem.TenantID,
 				MemoryType: mem.MemoryType,
@@ -112,10 +120,10 @@ func run(args []string, logger *slog.Logger) error {
 
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleFrontend {
 		srv := frontend.NewServer(frontend.Dependencies{
-			Metadata:       memStore,
-			Vector:         memStore,
-			Lexical:        lexical,
-			Graph:          memStore,
+			Metadata:       deps.metadata,
+			Vector:         deps.vector,
+			Lexical:        deps.lexical,
+			Graph:          deps.graph,
 			History:        historySvc,
 			Matching:       matchingSvc,
 			Router:         router,
@@ -133,7 +141,7 @@ func run(args []string, logger *slog.Logger) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			logger.Info("memgo listening", "role", cfg.Role, "addr", cfg.HTTPAddr)
+			logger.Info("memgo listening", "role", cfg.Role, "addr", cfg.HTTPAddr, "vector_provider", deps.profile.Vector.Provider)
 			if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- fmt.Errorf("http server failed: %w", err)
 			}
@@ -160,6 +168,59 @@ func run(args []string, logger *slog.Logger) error {
 		wg.Wait()
 		return nil
 	}
+}
+
+func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (runtimeDeps, error) {
+	if cfg.DatabaseURL == "" {
+		logger.Warn("DATABASE_URL not set, running with ephemeral in-memory store")
+		memStore := memory.NewStore()
+		return runtimeDeps{
+			metadata: memStore,
+			vector:   memStore,
+			lexical:  &memoryLexicalAdapter{store: memStore},
+			graph:    memStore,
+			events:   memStore,
+			tasks:    memStore,
+			profile: storage.Profile{
+				Name:      cfg.DefaultProfile,
+				Vector:    storage.BackendConfig{Provider: "in-memory", Metric: storage.MetricCosine},
+				Lexical:   storage.BackendConfig{Provider: "in-memory"},
+				Graph:     storage.BackendConfig{Provider: "in-memory"},
+				Isolation: storage.IsolationSharedFilter,
+			},
+			closeFn: func() {},
+		}, nil
+	}
+
+	startupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	pgStore, err := postgres.Open(startupCtx, cfg.DatabaseURL)
+	if err != nil {
+		return runtimeDeps{}, fmt.Errorf("connecting to postgres: %w", err)
+	}
+	if err := pgStore.Migrate(startupCtx); err != nil {
+		_ = pgStore.Close()
+		return runtimeDeps{}, fmt.Errorf("running database migrations: %w", err)
+	}
+	logger.Info("connected to postgres and applied migrations")
+
+	return runtimeDeps{
+		metadata: pgStore,
+		vector:   pgStore.Vector(),
+		lexical:  pgStore.Lexical(),
+		graph:    pgStore.Graph(),
+		events:   pgStore,
+		tasks:    pgStore,
+		profile: storage.Profile{
+			Name:      cfg.DefaultProfile,
+			Vector:    storage.BackendConfig{Provider: "pgvector", Metric: storage.MetricCosine},
+			Lexical:   storage.BackendConfig{Provider: "postgres_tsvector"},
+			Graph:     storage.BackendConfig{Provider: "postgres_links"},
+			Isolation: storage.IsolationSharedFilter,
+		},
+		closeFn: func() { _ = pgStore.Close() },
+	}, nil
 }
 
 type memoryLexicalAdapter struct {

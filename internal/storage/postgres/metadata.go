@@ -1,0 +1,160 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kunalavghade/MemGo/internal/models"
+)
+
+func (s *Store) Create(ctx context.Context, m models.Memory) (models.Memory, error) {
+	metadataJSON, err := marshalMap(m.Metadata)
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
+	}
+
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO memories (
+			id, tenant_id, agent_id, namespace, memory_type, content,
+			importance, confidence, metadata, version, last_event_id,
+			created_at, updated_at, expires_at
+		) VALUES (
+			$1, $2, NULLIF($3, '')::uuid, NULLIF($4, ''), $5, $6,
+			$7, $8, $9, $10, $11,
+			$12, $13, $14
+		)
+	`,
+		m.ID, m.TenantID, m.AgentID, m.Namespace, string(m.MemoryType), m.Content,
+		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID,
+		m.CreatedAt, m.UpdatedAt, m.ExpiresAt,
+	)
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("inserting memory %s: %w", m.ID, err)
+	}
+	return m, nil
+}
+
+func (s *Store) GetByID(ctx context.Context, tenantID string, memoryID string) (models.Memory, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT
+			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
+			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
+			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+		FROM memories
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, memoryID)
+
+	m, err := scanMemory(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.Memory{}, models.ErrNotFound
+	}
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("querying memory %s: %w", memoryID, err)
+	}
+	return m, nil
+}
+
+func (s *Store) GetByIDs(ctx context.Context, tenantID string, memoryIDs []string) ([]models.Memory, error) {
+	if len(memoryIDs) == 0 {
+		return []models.Memory{}, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
+			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
+			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+		FROM memories
+		WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+	`, tenantID, memoryIDs)
+	if err != nil {
+		return nil, fmt.Errorf("querying memories batch: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]models.Memory, 0, len(memoryIDs))
+	for rows.Next() {
+		m, err := scanMemory(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning memory row: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating memories batch: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) FilterIDs(ctx context.Context, tenantID string, filter map[string]any, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	filterJSON, err := marshalMap(filter)
+	if err != nil {
+		return nil, fmt.Errorf("encoding filter: %w", err)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text
+		FROM memories
+		WHERE tenant_id = $1 AND ($2::jsonb = '{}'::jsonb OR metadata @> $2::jsonb)
+		ORDER BY updated_at DESC
+		LIMIT $3
+	`, tenantID, filterJSON, limit)
+	if err != nil {
+		return nil, fmt.Errorf("filtering memory ids: %w", err)
+	}
+	defer rows.Close()
+
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scanning memory id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating filtered memory ids: %w", err)
+	}
+	return ids, nil
+}
+
+func (s *Store) ListUnindexed(ctx context.Context, tenantID string, afterEventID int64, limit int) ([]models.HistoryEvent, error) {
+	return s.ListSince(ctx, tenantID, afterEventID, limit)
+}
+
+func scanMemory(row pgx.Row) (models.Memory, error) {
+	var (
+		m            models.Memory
+		memoryType   string
+		metadataJSON []byte
+	)
+	err := row.Scan(
+		&m.ID, &m.TenantID, &m.AgentID, &m.Namespace,
+		&memoryType, &m.Content, &m.Importance, &m.Confidence,
+		&metadataJSON, &m.Version, &m.LastEventID, &m.CreatedAt, &m.UpdatedAt, &m.ExpiresAt,
+	)
+	if err != nil {
+		return models.Memory{}, err
+	}
+	m.MemoryType = models.MemoryType(memoryType)
+	if len(metadataJSON) > 0 {
+		if err := json.Unmarshal(metadataJSON, &m.Metadata); err != nil {
+			return models.Memory{}, fmt.Errorf("decoding metadata for memory %s: %w", m.ID, err)
+		}
+	}
+	return m, nil
+}
+
+func marshalMap(values map[string]any) ([]byte, error) {
+	if len(values) == 0 {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(values)
+}
