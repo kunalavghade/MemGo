@@ -7,7 +7,14 @@ High-concurrency, event-sourced AI memory platform in Go. Uses PostgreSQL (`hist
 Run locally with the ephemeral in-memory store:
 
 ```bash
-go run ./cmd/memgo start --role=all
+make run MODE=memory
+```
+
+Start with any backend (`memory`, `postgres`, `chromadb`, `qdrant`, `milvus`, `neo4j`) and run the E2E smoke test in a second terminal:
+
+```bash
+POSTGRES_PORT=5433 make run MODE=postgres
+make e2e
 ```
 
 Run with PostgreSQL + `pgvector` via Docker Compose:

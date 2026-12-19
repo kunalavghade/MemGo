@@ -272,7 +272,8 @@ func (s *Store) DeleteBatch(_ context.Context, spec storage.IndexSpec, memoryIDs
 func (s *Store) Search(_ context.Context, spec storage.IndexSpec, query storage.VectorQuery) ([]models.ScoredHit, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	hits := make([]models.ScoredHit, 0)
+	source := "vector:" + s.Name()
+	hits := make([]models.ScoredHit, 0, len(s.vectors))
 	for _, rec := range s.vectors {
 		if rec.TenantID != spec.TenantID {
 			continue
@@ -281,7 +282,7 @@ func (s *Store) Search(_ context.Context, spec storage.IndexSpec, query storage.
 		hits = append(hits, models.ScoredHit{
 			MemoryID: rec.MemoryID,
 			Score:    score,
-			Source:   "vector:" + s.Name(),
+			Source:   source,
 		})
 	}
 	return sortAndLimit(hits, query.Limit), nil

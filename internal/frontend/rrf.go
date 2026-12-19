@@ -99,16 +99,20 @@ func FuseRRF(resultSets [][]models.ScoredHit, k float64, limit int) []models.Sco
 		score  float64
 		source string
 	}
-	byID := make(map[string]*accumulator)
+	total := 0
+	for _, hits := range resultSets {
+		total += len(hits)
+	}
+	byID := make(map[string]accumulator, total)
 
 	for _, hits := range resultSets {
 		for rank, hit := range hits {
 			entry, ok := byID[hit.MemoryID]
 			if !ok {
-				entry = &accumulator{source: hit.Source}
-				byID[hit.MemoryID] = entry
+				entry.source = hit.Source
 			}
 			entry.score += 1.0 / (k + float64(rank+1))
+			byID[hit.MemoryID] = entry
 		}
 	}
 

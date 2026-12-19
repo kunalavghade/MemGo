@@ -1,4 +1,9 @@
-.PHONY: fmt vet test test-integration build build-all helm-lint compose-up compose-down
+.PHONY: fmt vet test test-integration build build-all helm-lint compose-up compose-down run e2e e2e-bench
+
+MODE ?= memory
+BASE_URL ?= http://localhost:8080
+CONCURRENCY ?= 16
+REQUESTS ?= 400
 
 fmt:
 	gofmt -w .
@@ -18,6 +23,15 @@ build:
 
 build-all:
 	go build -tags chromadb,qdrant,milvus,neo4j -o bin/memgo ./cmd/memgo
+
+run:
+	./scripts/start.sh $(MODE)
+
+e2e:
+	BASE_URL=$(BASE_URL) ./scripts/e2e.sh
+
+e2e-bench:
+	BASE_URL=$(BASE_URL) CONCURRENCY=$(CONCURRENCY) REQUESTS=$(REQUESTS) ./scripts/bench.sh
 
 helm-lint:
 	helm lint deployments/helm/memgo
