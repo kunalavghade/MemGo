@@ -47,6 +47,7 @@ const (
 type Options struct {
 	BaseURL  string
 	TenantID string
+	APIKey   string
 	Timeout  time.Duration
 	Client   *http.Client
 }
@@ -180,6 +181,7 @@ type SearchResult struct {
 type Client struct {
 	baseURL  string
 	tenantID string
+	apiKey   string
 	client   *http.Client
 }
 
@@ -212,6 +214,7 @@ func NewClient(opts Options) (*Client, error) {
 	return &Client{
 		baseURL:  baseURL,
 		tenantID: strings.TrimSpace(opts.TenantID),
+		apiKey:   strings.TrimSpace(opts.APIKey),
 		client:   httpClient,
 	}, nil
 }
@@ -307,6 +310,9 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, tenantI
 	}
 	if tenantID != "" {
 		req.Header.Set(headerTenantID, tenantID)
+	}
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
 	resp, err := c.client.Do(req)

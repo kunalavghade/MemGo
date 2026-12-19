@@ -85,6 +85,7 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_ROLE` | `all` | `all`, `frontend`, `matching`, `worker` |
 | `MEMGO_HTTP_ADDR` | `:8080` | HTTP listen address |
 | `MEMGO_GRPC_ADDR` | `:9090` | Reserved gRPC listen address |
+| `MEMGO_API_KEY` | empty | When set, protects `/v1/*` via `Authorization: Bearer` or `X-API-Key` |
 | `DATABASE_URL` | empty | Enables PostgreSQL; falls back to in-memory store when empty |
 | `VECTOR_STORE_PROVIDER` | `pgvector` (when DB set) | `pgvector`, `chromadb` (`-tags chromadb`), `qdrant` (`-tags qdrant`) |
 | `CHROMADB_URL` | empty | Required when `VECTOR_STORE_PROVIDER=chromadb` |

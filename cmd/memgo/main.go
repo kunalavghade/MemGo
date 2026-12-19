@@ -180,6 +180,7 @@ func run(args []string, logger *slog.Logger) error {
 			Matching:       matchingSvc,
 			Checkpoints:    deps.checkpoints,
 			Router:         router,
+			APIKey:         cfg.APIKey,
 			StoreTimeout:   cfg.StoreTimeout,
 			RequestTimeout: cfg.RequestTimeout,
 			MaxBodyBytes:   cfg.MaxBodyBytes,

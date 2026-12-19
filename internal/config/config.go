@@ -21,6 +21,7 @@ type Config struct {
 	Role                Role
 	HTTPAddr            string
 	GRPCAddr            string
+	APIKey              string
 	DatabaseURL         string
 	VectorProvider      string
 	ChromaDBURL         string
@@ -52,6 +53,7 @@ func LoadFromEnv() (Config, error) {
 		Role:               Role(os.Getenv("MEMGO_ROLE")),
 		HTTPAddr:           os.Getenv("MEMGO_HTTP_ADDR"),
 		GRPCAddr:           os.Getenv("MEMGO_GRPC_ADDR"),
+		APIKey:             os.Getenv("MEMGO_API_KEY"),
 		DatabaseURL:        os.Getenv("DATABASE_URL"),
 		VectorProvider:     os.Getenv("VECTOR_STORE_PROVIDER"),
 		ChromaDBURL:        os.Getenv("CHROMADB_URL"),

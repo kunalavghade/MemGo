@@ -416,3 +416,41 @@ func TestServerEmbedderDegradesGracefully(t *testing.T) {
 		t.Fatalf("expected lexical fallback result, got %+v", result.Items)
 	}
 }
+
+func TestServerAPIKeyAuth(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		History:  history.NewService(store),
+		APIKey:   "top-secret",
+	})
+	handler := srv.Handler()
+
+	healthRec := httptest.NewRecorder()
+	handler.ServeHTTP(healthRec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if healthRec.Code != http.StatusOK {
+		t.Fatalf("healthz should stay open, got %d", healthRec.Code)
+	}
+
+	unauthRec := httptest.NewRecorder()
+	handler.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","content":"x"}`)))
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing key status %d want 401", unauthRec.Code)
+	}
+
+	bearerReq := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","content":"x"}`))
+	bearerReq.Header.Set("Authorization", "Bearer top-secret")
+	bearerRec := httptest.NewRecorder()
+	handler.ServeHTTP(bearerRec, bearerReq)
+	if bearerRec.Code != http.StatusCreated {
+		t.Fatalf("bearer key status %d want 201", bearerRec.Code)
+	}
+
+	headerReq := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","content":"y"}`))
+	headerReq.Header.Set("X-API-Key", "top-secret")
+	headerRec := httptest.NewRecorder()
+	handler.ServeHTTP(headerRec, headerReq)
+	if headerRec.Code != http.StatusCreated {
+		t.Fatalf("x-api-key status %d want 201", headerRec.Code)
+	}
+}

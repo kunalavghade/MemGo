@@ -3,6 +3,7 @@ package frontend
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 const (
 	headerTenantID  = "X-Tenant-ID"
 	headerRequestID = "X-Request-ID"
+	headerAPIKey    = "X-API-Key"
 	defaultLimit    = 10
 	maxSearchLimit  = 100
 )
@@ -50,6 +53,7 @@ type Dependencies struct {
 	Checkpoints    CheckpointReader
 	Router         *storage.Router
 	Metrics        *Metrics
+	APIKey         string
 	StoreTimeout   time.Duration
 	RequestTimeout time.Duration
 	MaxBodyBytes   int64
@@ -129,6 +133,11 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		defer cancel()
 
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		if s.isUnauthorized(r) {
+			writeError(rec, http.StatusUnauthorized, "unauthorized")
+			s.metrics.RecordRequest("unauthorized", rec.status, time.Since(start).Milliseconds())
+			return
+		}
 		next.ServeHTTP(rec, r.WithContext(ctx))
 
 		route := r.Pattern
@@ -137,6 +146,22 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		}
 		s.metrics.RecordRequest(route, rec.status, time.Since(start).Milliseconds())
 	})
+}
+
+func (s *Server) isUnauthorized(r *http.Request) bool {
+	if s.deps.APIKey == "" || !strings.HasPrefix(r.URL.Path, "/v1/") {
+		return false
+	}
+	provided := r.Header.Get(headerAPIKey)
+	if provided == "" {
+		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+			provided = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+		}
+	}
+	if len(provided) != len(s.deps.APIKey) {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.deps.APIKey)) != 1
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
