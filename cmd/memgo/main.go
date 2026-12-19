@@ -49,6 +49,9 @@ func main() {
 }
 
 func run(args []string, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "backfill" {
+		return runBackfill(args[1:], logger)
+	}
 	if len(args) > 0 && args[0] == "start" {
 		args = args[1:]
 	}
@@ -222,6 +225,92 @@ func run(args []string, logger *slog.Logger) error {
 		wg.Wait()
 		return nil
 	}
+}
+
+func runBackfill(args []string, logger *slog.Logger) error {
+	cfg, err := config.LoadFromEnv()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+
+	fs := flag.NewFlagSet("backfill", flag.ContinueOnError)
+	tenantID := fs.String("tenant", "", "tenant UUID to backfill")
+	profileName := fs.String("profile", cfg.DefaultProfile, "target storage profile name")
+	batchSize := fs.Int("batch-size", cfg.MaxBatchSize, "events per replay batch")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parsing backfill flags: %w", err)
+	}
+	if *tenantID == "" {
+		return errors.New("backfill requires --tenant")
+	}
+	if *profileName == "" {
+		return errors.New("backfill requires --profile")
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("backfill requires DATABASE_URL")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	deps, err := initRuntimeDeps(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer deps.closeFn()
+
+	vectorPool := storage.NewPool(storage.DefaultRegistry(), deps.vector)
+	profiles := []storage.Profile{deps.profile}
+	var router *storage.Router
+	if cfg.StorageConfigPath != "" {
+		loaded, cfgProfiles, err := storage.LoadRouterFromFile(cfg.StorageConfigPath)
+		if err != nil {
+			return fmt.Errorf("loading storage config: %w", err)
+		}
+		if err := vectorPool.OpenProfiles(ctx, cfgProfiles); err != nil {
+			return fmt.Errorf("opening profile vector stores: %w", err)
+		}
+		router = loaded
+		profiles = cfgProfiles
+	} else {
+		router, err = storage.NewRouter(cfg.DefaultProfile, profiles, nil)
+		if err != nil {
+			return fmt.Errorf("initializing storage router: %w", err)
+		}
+	}
+	defer func() { _ = vectorPool.Close() }()
+
+	target, found := findProfile(profiles, *profileName)
+	if !found {
+		return fmt.Errorf("target profile %q not found", *profileName)
+	}
+
+	projector := worker.NewProjector(worker.ProjectorDeps{
+		Metadata:    deps.metadata,
+		Vector:      deps.vector,
+		VectorPool:  vectorPool,
+		Lexical:     deps.lexical,
+		Graph:       deps.graph,
+		Embedder:    deps.embedder,
+		Checkpoints: deps.checkpoints,
+		Router:      router,
+	})
+
+	processed, err := projector.BackfillTenant(ctx, deps.events, *tenantID, target, *batchSize)
+	if err != nil {
+		return fmt.Errorf("backfilling tenant %s to profile %s: %w", *tenantID, target.Name, err)
+	}
+	logger.Info("backfill completed", "tenant_id", *tenantID, "profile", target.Name, "processed", processed)
+	return nil
+}
+
+func findProfile(profiles []storage.Profile, name string) (storage.Profile, bool) {
+	for _, p := range profiles {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return storage.Profile{}, false
 }
 
 func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, func(), error) {

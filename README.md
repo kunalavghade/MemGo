@@ -38,6 +38,14 @@ DATABASE_URL=postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=di
   go test -tags integration -race -count=1 ./internal/storage/postgres
 ```
 
+Backfill a tenant into a target storage profile (zero-downtime migration replay):
+
+```bash
+DATABASE_URL=postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=disable \
+MEMGO_STORAGE_CONFIG=deployments/docker/storage-profiles.example.json \
+  go run -tags chromadb,qdrant ./cmd/memgo backfill --tenant=<tenant-uuid> --profile=high-throughput --batch-size=256
+```
+
 ## Repository Layout
 
 ```text
