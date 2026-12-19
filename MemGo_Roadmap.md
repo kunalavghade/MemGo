@@ -102,7 +102,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
 
 ### Phase 8: SDKs
 - [x] **Go SDK** (Native, `pkg/sdk/`).
-- [ ] Python, TypeScript, and Rust SDKs connecting via gRPC/REST.
+- [ ] Python, TypeScript, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Rust pending).
 
 ### Phase 9: Providers & Integrations
 - [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.

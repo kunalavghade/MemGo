@@ -51,3 +51,18 @@ jobs:
       - uses: azure/setup-helm@v4
       - name: Lint Helm chart
         run: helm lint deployments/helm/memgo
+
+  sdks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test Python SDK
+        run: python3 -m unittest discover -s pkg/sdk-python -v
+      - name: Test TypeScript SDK
+        run: node --test pkg/sdk-ts/index.test.ts

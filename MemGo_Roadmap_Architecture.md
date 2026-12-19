@@ -164,7 +164,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 13: SDKs
 - [x] Go SDK (Primary, `pkg/sdk/`)
-- [ ] Python, TypeScript, Java, and Rust SDKs connecting via gRPC/REST.
+- [ ] Python, TypeScript, Java, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Java/Rust pending).
 
 ### Phase 14 & 15: Providers & Integrations
 - [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.
@@ -174,7 +174,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Expose REST (for ease of use) and gRPC (for high-speed agent-to-agent communication).
 
 ### Phase 17: Dashboard
-- [ ] Build React / Go Fiber dashboard for Timeline, Graph Explorer, Worker Activity, and Storage Analytics.
+- [x] Embedded single-binary dashboard at `GET /` (create, search, links, history, live `/metrics`).
 
 ### Phase 18: Observability
 - [ ] Native OpenTelemetry instrumentation in all Go services.
