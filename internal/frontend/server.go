@@ -30,11 +30,16 @@ type CheckpointReader interface {
 	GetCheckpoint(ctx context.Context, profileName string, tenantID string) (int64, error)
 }
 
+type QueryEmbedder interface {
+	EmbedBatch(ctx context.Context, texts []string) ([][]float32, error)
+}
+
 type Dependencies struct {
 	Metadata       storage.MetadataStore
 	Vector         storage.VectorStore
 	Lexical        storage.LexicalStore
 	Graph          storage.GraphStore
+	Embedder       QueryEmbedder
 	History        *history.Service
 	Matching       *matching.Service
 	Checkpoints    CheckpointReader
@@ -560,10 +565,38 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if len(req.Embedding) == 0 && req.Query != "" && s.deps.Embedder != nil && s.deps.Vector != nil {
+		embCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
+		vectors, err := s.deps.Embedder.EmbedBatch(embCtx, []string{req.Query})
+		cancel()
+		if err != nil || len(vectors) != 1 || len(vectors[0]) == 0 {
+			preDegraded = append(preDegraded, "embedder")
+		} else {
+			req.Embedding = vectors[0]
+		}
+	}
+
 	resultSets, degraded := s.scatterGather(r.Context(), req)
 	degraded = append(preDegraded, degraded...)
-	s.metrics.RecordSearchDegraded(len(degraded))
+
 	fused := FuseRRF(resultSets, defaultRRFConstant, req.Limit)
+	if s.deps.Graph != nil && len(fused) > 0 {
+		seedIDs := make([]string, len(fused))
+		for i, hit := range fused {
+			seedIDs[i] = hit.MemoryID
+		}
+		graphCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
+		graphHits, err := s.deps.Graph.Traverse(graphCtx, req.TenantID, seedIDs, 2, req.Limit)
+		cancel()
+		if err != nil {
+			degraded = append(degraded, s.deps.Graph.Name())
+		} else if len(graphHits) > 0 {
+			resultSets = append(resultSets, graphHits)
+			fused = FuseRRF(resultSets, defaultRRFConstant, req.Limit)
+		}
+	}
+
+	s.metrics.RecordSearchDegraded(len(degraded))
 
 	ids := make([]string, len(fused))
 	for i, hit := range fused {
@@ -641,17 +674,14 @@ func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]mode
 		err   error
 	}
 
-	var spec storage.IndexSpec
+	spec := storage.IndexSpec{TenantID: req.TenantID}
 	if s.deps.Router != nil {
 		profile := s.deps.Router.Resolve(req.TenantID, req.MemoryType)
-		spec = storage.IndexSpec{
-			Profile:    profile.Name,
-			TenantID:   req.TenantID,
-			ModelID:    profile.Vector.EmbeddingModel,
-			Dimensions: profile.Vector.Dimensions,
-			Metric:     profile.Vector.Metric,
-			Isolation:  profile.Isolation,
-		}
+		spec.Profile = profile.Name
+		spec.ModelID = profile.Vector.EmbeddingModel
+		spec.Dimensions = profile.Vector.Dimensions
+		spec.Metric = profile.Vector.Metric
+		spec.Isolation = profile.Isolation
 	}
 
 	var tasks []func() outcome

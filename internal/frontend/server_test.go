@@ -326,3 +326,93 @@ func TestServerHistoryAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+type stubQueryEmbedder struct {
+	vec []float32
+	err error
+}
+
+func (e stubQueryEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
+	if e.err != nil {
+		return nil, e.err
+	}
+	out := make([][]float32, len(texts))
+	for i := range texts {
+		out[i] = e.vec
+	}
+	return out, nil
+}
+
+func TestServerAutoEmbedAndGraphExpansion(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+
+	seed := models.Memory{ID: "mem-seed", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "go runtime", Version: 1}
+	linked := models.Memory{ID: "mem-linked", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "goroutine scheduler", Version: 1}
+	_, _ = store.Create(ctx, seed)
+	_, _ = store.Create(ctx, linked)
+	_ = store.UpsertBatch(ctx, storage.IndexSpec{TenantID: "t-1"}, []storage.VectorRecord{
+		{MemoryID: seed.ID, TenantID: "t-1", MemoryType: seed.MemoryType, Version: 1, Embedding: []float32{1, 0}},
+	})
+	_ = store.UpsertEdges(ctx, "t-1", []models.Edge{
+		{MemoryID: seed.ID, RelatedMemoryID: linked.ID, RelationType: "related_to"},
+	})
+
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Vector:   store,
+		Graph:    store,
+		Embedder: stubQueryEmbedder{vec: []float32{1, 0}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(`{"tenant_id":"t-1","query":"runtime","limit":5}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var result models.SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("unmarshal search: %v", err)
+	}
+	if len(result.DegradedStores) != 0 {
+		t.Fatalf("unexpected degraded stores: %v", result.DegradedStores)
+	}
+	if len(result.Items) != 2 {
+		t.Fatalf("expected 2 items (vector seed + graph neighbor), got %+v", result.Items)
+	}
+}
+
+func TestServerEmbedderDegradesGracefully(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	mem := models.Memory{ID: "mem-lex", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "channels in go", Version: 1}
+	_, _ = store.Create(ctx, mem)
+	_ = store.UpsertLexicalBatch(ctx, "t-1", []models.LexicalDoc{
+		{MemoryID: mem.ID, TenantID: "t-1", MemoryType: mem.MemoryType, Version: 1, Content: mem.Content},
+	})
+
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Vector:   store,
+		Lexical:  lexicalAdapter{store: store},
+		Embedder: stubQueryEmbedder{err: errors.New("embedder offline")},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(`{"tenant_id":"t-1","query":"channels","limit":5}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var result models.SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("unmarshal search: %v", err)
+	}
+	if len(result.DegradedStores) != 1 || result.DegradedStores[0] != "embedder" {
+		t.Fatalf("got degraded_stores %v want [embedder]", result.DegradedStores)
+	}
+	if len(result.Items) != 1 || result.Items[0].Memory.ID != mem.ID {
+		t.Fatalf("expected lexical fallback result, got %+v", result.Items)
+	}
+}

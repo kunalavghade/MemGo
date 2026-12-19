@@ -1,0 +1,61 @@
+# MemGo
+
+High-concurrency, event-sourced AI memory platform in Go. Uses PostgreSQL (`history_events`, `memories`, `task_queues` with `FOR UPDATE SKIP LOCKED`, `pgvector`, `tsvector`, and `memory_links`) as the canonical source of truth with zero external broker dependencies, plus build-tag-gated pluggable vector backends (`chromadb`, `qdrant`) and an offline `llama.cpp` client (`llmcpp/`).
+
+## Quickstart
+
+Run locally with the ephemeral in-memory store:
+
+```bash
+go run ./cmd/memgo start --role=all
+```
+
+Run with PostgreSQL + `pgvector` via Docker Compose:
+
+```bash
+docker compose -f deployments/docker/docker-compose.yml up --build
+```
+
+Build with optional pluggable vector drivers:
+
+```bash
+go build -o bin/memgo ./cmd/memgo
+go build -tags chromadb -o bin/memgo ./cmd/memgo
+go build -tags qdrant -o bin/memgo ./cmd/memgo
+go build -tags chromadb,qdrant -o bin/memgo ./cmd/memgo
+```
+
+Run tests with the race detector:
+
+```bash
+go test -race ./...
+```
+
+## Repository Layout
+
+```text
+memgo/
+├── cmd/memgo/            CLI entrypoint (all, frontend, matching, worker) and driver build tags
+├── doc/                  API reference and storage architecture docs
+├── internal/
+│   ├── config/           Environment config loader and validation
+│   ├── frontend/         HTTP gateway, scatter-gather RRF search, Prometheus metrics
+│   ├── history/          Append-only event sourcing with optimistic concurrency
+│   ├── matching/         In-memory synchronous matching and repository-backed task queues
+│   ├── models/           Domain types, queue/event constants, sentinel errors
+│   ├── storage/          Interfaces, registry, profile router, JSON config loader, migrations
+│   │   ├── memory/       In-memory store for local development and tests
+│   │   ├── postgres/     pgx/v5 repositories (pgvector, tsvector, recursive CTE links, SKIP LOCKED)
+│   │   └── vector/       Pluggable drivers (chromadb, qdrant)
+│   └── worker/           Runner, idempotent event Projector, LLM Extractor
+├── llmcpp/               Local llama.cpp HTTP client (/v1/embeddings, /v1/chat/completions)
+├── pkg/sdk/              Self-contained Go SDK
+└── deployments/docker/   Dockerfile, docker-compose.yml, storage-profiles.example.json
+```
+
+## Documentation
+
+- [API & Configuration Reference](doc/api.md)
+- [Pluggable Storage Architecture](doc/storage-architecture.md)
+- [Architecture Roadmap](MemGo_Roadmap_Architecture.md)
+- [Roadmap](MemGo_Roadmap.md)

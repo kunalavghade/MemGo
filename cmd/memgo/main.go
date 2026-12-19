@@ -141,6 +141,7 @@ func run(args []string, logger *slog.Logger) error {
 			Vector:         deps.vector,
 			Lexical:        deps.lexical,
 			Graph:          deps.graph,
+			Embedder:       deps.embedder,
 			History:        historySvc,
 			Matching:       matchingSvc,
 			Checkpoints:    deps.checkpoints,
