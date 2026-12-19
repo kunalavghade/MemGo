@@ -184,6 +184,7 @@ func run(args []string, logger *slog.Logger) error {
 			Checkpoints:    deps.checkpoints,
 			Router:         router,
 			APIKey:         cfg.APIKey,
+			RateLimitRPS:   cfg.RateLimitRPS,
 			StoreTimeout:   cfg.StoreTimeout,
 			RequestTimeout: cfg.RequestTimeout,
 			MaxBodyBytes:   cfg.MaxBodyBytes,

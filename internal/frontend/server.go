@@ -54,6 +54,7 @@ type Dependencies struct {
 	Router         *storage.Router
 	Metrics        *Metrics
 	APIKey         string
+	RateLimitRPS   int
 	StoreTimeout   time.Duration
 	RequestTimeout time.Duration
 	MaxBodyBytes   int64
@@ -63,6 +64,7 @@ type Dependencies struct {
 type Server struct {
 	deps    Dependencies
 	metrics *Metrics
+	limiter *RateLimiter
 	mux     *http.ServeMux
 }
 
@@ -87,6 +89,7 @@ func NewServer(deps Dependencies) *Server {
 	s := &Server{
 		deps:    deps,
 		metrics: metrics,
+		limiter: NewRateLimiter(deps.RateLimitRPS),
 		mux:     http.NewServeMux(),
 	}
 	s.registerRoutes()
@@ -138,6 +141,11 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		if s.isUnauthorized(r) {
 			writeError(rec, http.StatusUnauthorized, "unauthorized")
 			s.metrics.RecordRequest("unauthorized", rec.status, time.Since(start).Milliseconds())
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/") && !s.limiter.Allow(r.Header.Get(headerTenantID)) {
+			writeError(rec, http.StatusTooManyRequests, "rate limit exceeded")
+			s.metrics.RecordRequest("rate_limited", rec.status, time.Since(start).Milliseconds())
 			return
 		}
 		next.ServeHTTP(rec, r.WithContext(ctx))

@@ -52,6 +52,7 @@ type Config struct {
 	WorkerConcurrency   int
 	MaxBatchSize        int
 	MaxRetries          int
+	RateLimitRPS        int
 	MaxBodyBytes        int64
 }
 
@@ -129,6 +130,11 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.MaxRetries = v
+	}
+	if v, ok, err := readIntEnv("MEMGO_RATE_LIMIT_RPS"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.RateLimitRPS = v
 	}
 	if v, ok, err := readInt64Env("MEMGO_MAX_BODY_BYTES"); err != nil {
 		errs = append(errs, err)
@@ -212,6 +218,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxRetries < 0 {
 		errs = append(errs, errors.New("max retries must not be negative"))
+	}
+	if c.RateLimitRPS < 0 {
+		errs = append(errs, errors.New("rate limit rps must not be negative"))
 	}
 	if c.ReflectionInterval < 0 {
 		errs = append(errs, errors.New("reflection interval must not be negative"))

@@ -117,4 +117,5 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_WORKER_CONCURRENCY` | `8` | Max concurrent tasks per worker |
 | `MEMGO_MAX_BATCH_SIZE` | `256` | Default batch size |
 | `MEMGO_MAX_RETRIES` | `3` | Max retry attempts per task |
+| `MEMGO_RATE_LIMIT_RPS` | `0` | Per-tenant requests/sec limit on `/v1/*` (`0` disables) |
 | `MEMGO_MAX_BODY_BYTES` | `1048576` | HTTP JSON body limit (1 MiB) |
