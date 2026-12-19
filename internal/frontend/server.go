@@ -39,6 +39,7 @@ type Dependencies struct {
 	Matching       *matching.Service
 	Checkpoints    CheckpointReader
 	Router         *storage.Router
+	Metrics        *Metrics
 	StoreTimeout   time.Duration
 	RequestTimeout time.Duration
 	MaxBodyBytes   int64
@@ -46,8 +47,9 @@ type Dependencies struct {
 }
 
 type Server struct {
-	deps Dependencies
-	mux  *http.ServeMux
+	deps    Dependencies
+	metrics *Metrics
+	mux     *http.ServeMux
 }
 
 func NewServer(deps Dependencies) *Server {
@@ -63,10 +65,15 @@ func NewServer(deps Dependencies) *Server {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
+	metrics := deps.Metrics
+	if metrics == nil {
+		metrics = NewMetrics()
+	}
 
 	s := &Server{
-		deps: deps,
-		mux:  http.NewServeMux(),
+		deps:    deps,
+		metrics: metrics,
+		mux:     http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -79,16 +86,29 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /readyz", s.handleReady)
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("POST /v1/memories", s.handleCreateMemory)
 	s.mux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
+	s.mux.HandleFunc("GET /v1/memories/{id}/history", s.handleGetMemoryHistory)
 	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
 	s.mux.HandleFunc("POST /v1/memories/extract", s.handleExtractAsync)
 	s.mux.HandleFunc("POST /v1/memories/search", s.handleSearch)
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
 func (s *Server) withRequestContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		requestID := r.Header.Get(headerRequestID)
 		if requestID == "" {
 			requestID = newID()
@@ -97,8 +117,29 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 
 		ctx, cancel := context.WithTimeout(r.Context(), s.deps.RequestTimeout)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r.WithContext(ctx))
+
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		s.metrics.RecordRequest(route, rec.status, time.Since(start).Milliseconds())
 	})
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+	var waiters map[string]int
+	if s.deps.Matching != nil {
+		waiters = map[string]int{
+			models.QueueIndexing:   s.deps.Matching.WaiterCount(models.QueueIndexing),
+			models.QueueExtraction: s.deps.Matching.WaiterCount(models.QueueExtraction),
+			models.QueueReflection: s.deps.Matching.WaiterCount(models.QueueReflection),
+			models.QueueConflict:   s.deps.Matching.WaiterCount(models.QueueConflict),
+		}
+	}
+	s.metrics.WritePrometheus(w, waiters)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -227,6 +268,37 @@ func (s *Server) handleGetMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, memory)
+}
+
+type historyResponse struct {
+	MemoryID string                `json:"memory_id"`
+	Events   []models.HistoryEvent `json:"events"`
+}
+
+func (s *Server) handleGetMemoryHistory(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.Header.Get(headerTenantID)
+	memoryID := r.PathValue("id")
+	if tenantID == "" || memoryID == "" {
+		writeError(w, http.StatusBadRequest, "X-Tenant-ID header and memory id are required")
+		return
+	}
+	if s.deps.History == nil {
+		writeError(w, http.StatusServiceUnavailable, "history service is unavailable")
+		return
+	}
+
+	events, err := s.deps.History.ListByMemory(r.Context(), tenantID, memoryID)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+	if events == nil {
+		events = []models.HistoryEvent{}
+	}
+	writeJSON(w, http.StatusOK, historyResponse{
+		MemoryID: memoryID,
+		Events:   events,
+	})
 }
 
 type updateMemoryRequest struct {
@@ -490,6 +562,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	resultSets, degraded := s.scatterGather(r.Context(), req)
 	degraded = append(preDegraded, degraded...)
+	s.metrics.RecordSearchDegraded(len(degraded))
 	fused := FuseRRF(resultSets, defaultRRFConstant, req.Limit)
 
 	ids := make([]string, len(fused))

@@ -151,6 +151,13 @@ func TestClientCRUDAndSearchAgainstServer(t *testing.T) {
 	if _, err := client.Delete(ctx, created.Memory.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
+	hist, err := client.History(ctx, created.Memory.ID)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(hist.Events) != 3 {
+		t.Fatalf("got %d history events want 3", len(hist.Events))
+	}
 	_, err = client.Get(ctx, created.Memory.ID)
 	if !errors.Is(err, sdk.ErrNotFound) {
 		t.Fatalf("got error %v want ErrNotFound", err)

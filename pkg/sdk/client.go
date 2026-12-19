@@ -139,6 +139,21 @@ type ExtractResponse struct {
 	SyncMatched bool   `json:"sync_matched"`
 }
 
+type HistoryEvent struct {
+	EventID   int64          `json:"event_id"`
+	MemoryID  string         `json:"memory_id"`
+	TenantID  string         `json:"tenant_id"`
+	EventType string         `json:"event_type"`
+	Version   int64          `json:"version"`
+	Payload   map[string]any `json:"payload"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+type HistoryResponse struct {
+	MemoryID string         `json:"memory_id"`
+	Events   []HistoryEvent `json:"events"`
+}
+
 type SearchRequest struct {
 	TenantID    string          `json:"tenant_id,omitempty"`
 	MemoryType  MemoryType      `json:"memory_type,omitempty"`
@@ -243,6 +258,14 @@ func (c *Client) ExtractAsync(ctx context.Context, req ExtractRequest) (ExtractR
 	var resp ExtractResponse
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/memories/extract", req.TenantID, req, &resp); err != nil {
 		return ExtractResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *Client) History(ctx context.Context, memoryID string) (HistoryResponse, error) {
+	var resp HistoryResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/memories/"+url.PathEscape(memoryID)+"/history", c.tenantID, nil, &resp); err != nil {
+		return HistoryResponse{}, err
 	}
 	return resp, nil
 }

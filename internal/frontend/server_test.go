@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -261,5 +262,67 @@ func TestServerSessionConsistencyWait(t *testing.T) {
 	}
 	if len(okResult.DegradedStores) != 0 {
 		t.Fatalf("expected no degraded stores after checkpoint caught up, got %v", okResult.DegradedStores)
+	}
+}
+
+func TestServerHistoryAndMetrics(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Vector:   failingVectorStore{},
+		History:  history.NewService(store),
+		Matching: matching.NewService(store),
+	})
+	handler := srv.Handler()
+
+	createReq := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","content":"v1"}`))
+	createRec := httptest.NewRecorder()
+	handler.ServeHTTP(createRec, createReq)
+	var created struct {
+		Memory models.Memory `json:"memory"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+
+	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/memories/"+created.Memory.ID, bytes.NewBufferString(`{"expected_version":1,"content":"v2"}`))
+	patchReq.Header.Set("X-Tenant-ID", "t-1")
+	handler.ServeHTTP(httptest.NewRecorder(), patchReq)
+
+	histReq := httptest.NewRequest(http.MethodGet, "/v1/memories/"+created.Memory.ID+"/history", nil)
+	histReq.Header.Set("X-Tenant-ID", "t-1")
+	histRec := httptest.NewRecorder()
+	handler.ServeHTTP(histRec, histReq)
+	if histRec.Code != http.StatusOK {
+		t.Fatalf("history status %d body=%s", histRec.Code, histRec.Body.String())
+	}
+	var histResp struct {
+		Events []models.HistoryEvent `json:"events"`
+	}
+	if err := json.Unmarshal(histRec.Body.Bytes(), &histResp); err != nil {
+		t.Fatalf("unmarshal history: %v", err)
+	}
+	if len(histResp.Events) != 2 || histResp.Events[0].EventType != models.EventMemoryCreated || histResp.Events[1].EventType != models.EventMemoryUpdated {
+		t.Fatalf("unexpected history events: %+v", histResp.Events)
+	}
+
+	searchReq := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(`{"tenant_id":"t-1","embedding":[0.1,0.2]}`))
+	handler.ServeHTTP(httptest.NewRecorder(), searchReq)
+
+	metricsReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	metricsRec := httptest.NewRecorder()
+	handler.ServeHTTP(metricsRec, metricsReq)
+	if metricsRec.Code != http.StatusOK {
+		t.Fatalf("metrics status %d", metricsRec.Code)
+	}
+	body := metricsRec.Body.String()
+	for _, want := range []string{
+		"memgo_http_requests_total{",
+		"memgo_search_degraded_total 1",
+		"memgo_matching_waiters{queue=\"indexing_queue\"} 0",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics output missing %q:\n%s", want, body)
+		}
 	}
 }
