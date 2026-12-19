@@ -34,6 +34,7 @@ type runtimeDeps struct {
 	tasks       matching.TaskRepository
 	checkpoints worker.CheckpointStore
 	embedder    worker.Embedder
+	completer   worker.LLMCompleter
 	profile     storage.Profile
 	closeFn     func()
 }
@@ -106,6 +107,15 @@ func run(args []string, logger *slog.Logger) error {
 			Router:      router,
 		})
 		runner.Register(models.QueueIndexing, projector.HandleTask)
+		if deps.completer != nil {
+			extractor := worker.NewExtractor(worker.ExtractorDeps{
+				Completer: deps.completer,
+				Metadata:  deps.metadata,
+				History:   historySvc,
+				Matching:  matchingSvc,
+			})
+			runner.Register(models.QueueExtraction, extractor.HandleTask)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -168,9 +178,9 @@ func run(args []string, logger *slog.Logger) error {
 	}
 }
 
-func initEmbedder(cfg config.Config) (worker.Embedder, func(), error) {
+func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, func(), error) {
 	if cfg.EmbeddingURL == "" {
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	client, err := llmcpp.New(llmcpp.Config{
 		BaseURL:    cfg.EmbeddingURL,
@@ -180,13 +190,13 @@ func initEmbedder(cfg config.Config) (worker.Embedder, func(), error) {
 		Timeout:    cfg.RequestTimeout,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("initializing llmcpp embedder: %w", err)
+		return nil, nil, nil, fmt.Errorf("initializing llmcpp client: %w", err)
 	}
-	return client, func() { _ = client.Close() }, nil
+	return client, client, func() { _ = client.Close() }, nil
 }
 
 func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (runtimeDeps, error) {
-	embedder, closeEmbedder, err := initEmbedder(cfg)
+	embedder, completer, closeLLM, err := initLLMClient(cfg)
 	if err != nil {
 		return runtimeDeps{}, err
 	}
@@ -203,6 +213,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			tasks:       memStore,
 			checkpoints: memStore,
 			embedder:    embedder,
+			completer:   completer,
 			profile: storage.Profile{
 				Name: cfg.DefaultProfile,
 				Vector: storage.BackendConfig{
@@ -215,7 +226,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 				Graph:     storage.BackendConfig{Provider: "in-memory"},
 				Isolation: storage.IsolationSharedFilter,
 			},
-			closeFn: closeEmbedder,
+			closeFn: closeLLM,
 		}, nil
 	}
 
@@ -224,11 +235,11 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 
 	pgStore, err := postgres.Open(startupCtx, cfg.DatabaseURL)
 	if err != nil {
-		closeEmbedder()
+		closeLLM()
 		return runtimeDeps{}, fmt.Errorf("connecting to postgres: %w", err)
 	}
 	if err := pgStore.Migrate(startupCtx); err != nil {
-		closeEmbedder()
+		closeLLM()
 		_ = pgStore.Close()
 		return runtimeDeps{}, fmt.Errorf("running database migrations: %w", err)
 	}
@@ -240,7 +251,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 	if cfg.VectorProvider != "" && cfg.VectorProvider != "pgvector" {
 		opened, err := storage.DefaultRegistry().OpenVector(startupCtx, cfg.VectorProvider, vectorDriverConfig(cfg))
 		if err != nil {
-			closeEmbedder()
+			closeLLM()
 			_ = pgStore.Close()
 			return runtimeDeps{}, fmt.Errorf("opening vector store %q (check build tags): %w", cfg.VectorProvider, err)
 		}
@@ -258,6 +269,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		tasks:       pgStore,
 		checkpoints: pgStore,
 		embedder:    embedder,
+		completer:   completer,
 		profile: storage.Profile{
 			Name: cfg.DefaultProfile,
 			Vector: storage.BackendConfig{
@@ -271,7 +283,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			Isolation: storage.IsolationSharedFilter,
 		},
 		closeFn: func() {
-			closeEmbedder()
+			closeLLM()
 			closeVector()
 			_ = pgStore.Close()
 		},

@@ -155,4 +155,12 @@ func TestClientCRUDAndSearchAgainstServer(t *testing.T) {
 	if !errors.Is(err, sdk.ErrNotFound) {
 		t.Fatalf("got error %v want ErrNotFound", err)
 	}
+
+	extracted, err := client.ExtractAsync(ctx, sdk.ExtractRequest{Text: "User likes Go"})
+	if err != nil {
+		t.Fatalf("extract async: %v", err)
+	}
+	if extracted.TaskID == "" || extracted.QueueName != models.QueueExtraction {
+		t.Fatalf("unexpected extract response: %+v", extracted)
+	}
 }

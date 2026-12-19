@@ -83,6 +83,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
 	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
+	s.mux.HandleFunc("POST /v1/memories/extract", s.handleExtractAsync)
 	s.mux.HandleFunc("POST /v1/memories/search", s.handleSearch)
 }
 
@@ -369,6 +370,61 @@ func (s *Server) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
 		EventID:     event.EventID,
 		TaskID:      taskID,
 		SyncMatched: syncMatched,
+	})
+}
+
+type extractRequest struct {
+	TenantID  string `json:"tenant_id,omitempty"`
+	AgentID   string `json:"agent_id,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Text      string `json:"text"`
+}
+
+type extractResponse struct {
+	TaskID      string `json:"task_id"`
+	QueueName   string `json:"queue_name"`
+	SyncMatched bool   `json:"sync_matched"`
+}
+
+func (s *Server) handleExtractAsync(w http.ResponseWriter, r *http.Request) {
+	var req extractRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.TenantID == "" {
+		req.TenantID = r.Header.Get(headerTenantID)
+	}
+	if req.TenantID == "" || req.Text == "" {
+		writeError(w, http.StatusBadRequest, "tenant_id and text are required")
+		return
+	}
+	if s.deps.Matching == nil {
+		writeError(w, http.StatusServiceUnavailable, "task matching service is unavailable")
+		return
+	}
+
+	taskID := newID()
+	matched, err := s.deps.Matching.Enqueue(r.Context(), models.Task{
+		ID:        taskID,
+		QueueName: models.QueueExtraction,
+		Payload: map[string]any{
+			"tenant_id": req.TenantID,
+			"agent_id":  req.AgentID,
+			"namespace": req.Namespace,
+			"text":      req.Text,
+		},
+	})
+	if err != nil {
+		s.deps.Logger.Error("enqueue extraction task failed", "request_id", w.Header().Get(headerRequestID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to schedule extraction task")
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, extractResponse{
+		TaskID:      taskID,
+		QueueName:   models.QueueExtraction,
+		SyncMatched: matched,
 	})
 }
 

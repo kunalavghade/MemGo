@@ -126,6 +126,19 @@ type DeleteResponse struct {
 	SyncMatched bool   `json:"sync_matched"`
 }
 
+type ExtractRequest struct {
+	TenantID  string `json:"tenant_id,omitempty"`
+	AgentID   string `json:"agent_id,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Text      string `json:"text"`
+}
+
+type ExtractResponse struct {
+	TaskID      string `json:"task_id"`
+	QueueName   string `json:"queue_name"`
+	SyncMatched bool   `json:"sync_matched"`
+}
+
 type SearchRequest struct {
 	TenantID    string          `json:"tenant_id,omitempty"`
 	MemoryType  MemoryType      `json:"memory_type,omitempty"`
@@ -219,6 +232,17 @@ func (c *Client) Delete(ctx context.Context, memoryID string) (DeleteResponse, e
 	var resp DeleteResponse
 	if err := c.doJSON(ctx, http.MethodDelete, "/v1/memories/"+url.PathEscape(memoryID), c.tenantID, nil, &resp); err != nil {
 		return DeleteResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *Client) ExtractAsync(ctx context.Context, req ExtractRequest) (ExtractResponse, error) {
+	if req.TenantID == "" {
+		req.TenantID = c.tenantID
+	}
+	var resp ExtractResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/memories/extract", req.TenantID, req, &resp); err != nil {
+		return ExtractResponse{}, err
 	}
 	return resp, nil
 }
