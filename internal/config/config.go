@@ -22,6 +22,11 @@ type Config struct {
 	HTTPAddr          string
 	GRPCAddr          string
 	DatabaseURL       string
+	VectorProvider    string
+	ChromaDBURL       string
+	ChromaDBTenant    string
+	ChromaDBDatabase  string
+	ChromaDBAPIKey    string
 	DefaultProfile    string
 	RequestTimeout    time.Duration
 	StoreTimeout      time.Duration
@@ -35,11 +40,16 @@ type Config struct {
 
 func LoadFromEnv() (Config, error) {
 	cfg := Config{
-		Role:           Role(os.Getenv("MEMGO_ROLE")),
-		HTTPAddr:       os.Getenv("MEMGO_HTTP_ADDR"),
-		GRPCAddr:       os.Getenv("MEMGO_GRPC_ADDR"),
-		DatabaseURL:    os.Getenv("DATABASE_URL"),
-		DefaultProfile: os.Getenv("MEMGO_DEFAULT_PROFILE"),
+		Role:             Role(os.Getenv("MEMGO_ROLE")),
+		HTTPAddr:         os.Getenv("MEMGO_HTTP_ADDR"),
+		GRPCAddr:         os.Getenv("MEMGO_GRPC_ADDR"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		VectorProvider:   os.Getenv("VECTOR_STORE_PROVIDER"),
+		ChromaDBURL:      os.Getenv("CHROMADB_URL"),
+		ChromaDBTenant:   os.Getenv("CHROMADB_TENANT"),
+		ChromaDBDatabase: os.Getenv("CHROMADB_DATABASE"),
+		ChromaDBAPIKey:   os.Getenv("CHROMADB_API_KEY"),
+		DefaultProfile:   os.Getenv("MEMGO_DEFAULT_PROFILE"),
 	}
 
 	var errs []error
@@ -107,6 +117,9 @@ func (c *Config) applyDefaults() {
 	if c.DefaultProfile == "" {
 		c.DefaultProfile = "local-default"
 	}
+	if c.VectorProvider == "" && c.DatabaseURL != "" {
+		c.VectorProvider = "pgvector"
+	}
 	if c.RequestTimeout <= 0 {
 		c.RequestTimeout = 10 * time.Second
 	}
@@ -154,6 +167,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxRetries < 0 {
 		errs = append(errs, errors.New("max retries must not be negative"))
+	}
+	if c.VectorProvider == "chromadb" && c.ChromaDBURL == "" {
+		errs = append(errs, errors.New("CHROMADB_URL is required when VECTOR_STORE_PROVIDER=chromadb"))
 	}
 	if c.MaxBodyBytes < 1 {
 		errs = append(errs, errors.New("max body bytes must be at least 1"))

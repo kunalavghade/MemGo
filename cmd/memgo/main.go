@@ -205,21 +205,43 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 	}
 	logger.Info("connected to postgres and applied migrations")
 
+	vectorStore := storage.VectorStore(pgStore.Vector())
+	vectorProvider := "pgvector"
+	closeVector := func() {}
+	if cfg.VectorProvider != "" && cfg.VectorProvider != "pgvector" {
+		opened, err := storage.DefaultRegistry().OpenVector(startupCtx, cfg.VectorProvider, map[string]any{
+			"url":      cfg.ChromaDBURL,
+			"tenant":   cfg.ChromaDBTenant,
+			"database": cfg.ChromaDBDatabase,
+			"api_key":  cfg.ChromaDBAPIKey,
+		})
+		if err != nil {
+			_ = pgStore.Close()
+			return runtimeDeps{}, fmt.Errorf("opening vector store %q (check build tags): %w", cfg.VectorProvider, err)
+		}
+		vectorStore = opened
+		vectorProvider = opened.Name()
+		closeVector = func() { _ = opened.Close() }
+	}
+
 	return runtimeDeps{
 		metadata: pgStore,
-		vector:   pgStore.Vector(),
+		vector:   vectorStore,
 		lexical:  pgStore.Lexical(),
 		graph:    pgStore.Graph(),
 		events:   pgStore,
 		tasks:    pgStore,
 		profile: storage.Profile{
 			Name:      cfg.DefaultProfile,
-			Vector:    storage.BackendConfig{Provider: "pgvector", Metric: storage.MetricCosine},
+			Vector:    storage.BackendConfig{Provider: vectorProvider, Metric: storage.MetricCosine},
 			Lexical:   storage.BackendConfig{Provider: "postgres_tsvector"},
 			Graph:     storage.BackendConfig{Provider: "postgres_links"},
 			Isolation: storage.IsolationSharedFilter,
 		},
-		closeFn: func() { _ = pgStore.Close() },
+		closeFn: func() {
+			closeVector()
+			_ = pgStore.Close()
+		},
 	}, nil
 }
 
