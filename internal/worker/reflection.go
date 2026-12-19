@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/kunalavghade/MemGo/internal/history"
@@ -48,6 +49,38 @@ func (r *Reflector) HandleTask(ctx context.Context, task models.Task) error {
 	}
 	_, err := r.SweepExpired(ctx, batchSize)
 	return err
+}
+
+func (r *Reflector) RunScheduler(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+	if interval <= 0 || r.deps.Matching == nil {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	bucketSeconds := max(int64(interval.Seconds()), 1)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case tick := <-ticker.C:
+			bucket := tick.UTC().Unix() / bucketSeconds
+			task := models.Task{
+				ID:        hashUUID(fmt.Sprintf("refl:%d", bucket)),
+				QueueName: models.QueueReflection,
+				Payload: map[string]any{
+					"batch_size": r.deps.BatchSize,
+					"bucket":     bucket,
+				},
+			}
+			if _, err := r.deps.Matching.Enqueue(ctx, task); err != nil {
+				logger.Error("enqueue scheduled reflection task failed", "error", err)
+			}
+		}
+	}
 }
 
 func (r *Reflector) SweepExpired(ctx context.Context, batchSize int) (int, error) {

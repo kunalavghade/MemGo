@@ -104,6 +104,7 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_STORE_TIMEOUT` | `250ms` | Per-store scatter-gather and checkpoint wait timeout |
 | `MEMGO_SHUTDOWN_TIMEOUT` | `15s` | Graceful HTTP shutdown timeout |
 | `MEMGO_POLL_TIMEOUT` | `30s` | Worker long-poll timeout |
+| `MEMGO_REFLECTION_INTERVAL` | `5m` | Periodic TTL sweep interval (negative rejected) |
 | `MEMGO_WORKER_CONCURRENCY` | `8` | Max concurrent tasks per worker |
 | `MEMGO_MAX_BATCH_SIZE` | `256` | Default batch size |
 | `MEMGO_MAX_RETRIES` | `3` | Max retry attempts per task |

@@ -40,6 +40,7 @@ type Config struct {
 	StoreTimeout        time.Duration
 	ShutdownTimeout     time.Duration
 	PollTimeout         time.Duration
+	ReflectionInterval  time.Duration
 	WorkerConcurrency   int
 	MaxBatchSize        int
 	MaxRetries          int
@@ -87,6 +88,11 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.PollTimeout = v
+	}
+	if v, ok, err := readDurationEnv("MEMGO_REFLECTION_INTERVAL"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.ReflectionInterval = v
 	}
 	if v, ok, err := readIntEnv("MEMGO_WORKER_CONCURRENCY"); err != nil {
 		errs = append(errs, err)
@@ -152,6 +158,9 @@ func (c *Config) applyDefaults() {
 	if c.PollTimeout <= 0 {
 		c.PollTimeout = 30 * time.Second
 	}
+	if c.ReflectionInterval == 0 {
+		c.ReflectionInterval = 5 * time.Minute
+	}
 	if c.WorkerConcurrency <= 0 {
 		c.WorkerConcurrency = 8
 	}
@@ -187,6 +196,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxRetries < 0 {
 		errs = append(errs, errors.New("max retries must not be negative"))
+	}
+	if c.ReflectionInterval < 0 {
+		errs = append(errs, errors.New("reflection interval must not be negative"))
 	}
 	if c.VectorProvider == "chromadb" && c.ChromaDBURL == "" {
 		errs = append(errs, errors.New("CHROMADB_URL is required when VECTOR_STORE_PROVIDER=chromadb"))

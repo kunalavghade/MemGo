@@ -132,6 +132,13 @@ func run(args []string, logger *slog.Logger) error {
 			BatchSize: cfg.MaxBatchSize,
 		})
 		runner.Register(models.QueueReflection, reflector.HandleTask)
+		if cfg.ReflectionInterval > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				reflector.RunScheduler(ctx, cfg.ReflectionInterval, logger)
+			}()
+		}
 		if deps.completer != nil {
 			extractor := worker.NewExtractor(worker.ExtractorDeps{
 				Completer: deps.completer,

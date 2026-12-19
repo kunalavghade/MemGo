@@ -81,3 +81,31 @@ func TestReflectorSweepExpired(t *testing.T) {
 		t.Fatalf("unexpected delete projection task payload: %+v", task.Payload)
 	}
 }
+
+func TestReflectorRunScheduler(t *testing.T) {
+	store := memory.NewStore()
+	matcher := matching.NewService(store)
+	reflector := worker.NewReflector(worker.ReflectorDeps{
+		Matching:  matcher,
+		BatchSize: 25,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reflector.RunScheduler(ctx, 15*time.Millisecond, nil)
+	}()
+
+	task, err := matcher.Poll(ctx, models.QueueReflection)
+	if err != nil {
+		t.Fatalf("expected scheduled reflection task, got err=%v", err)
+	}
+	if task.QueueName != models.QueueReflection || task.ID == "" {
+		t.Fatalf("unexpected scheduled task: %+v", task)
+	}
+	cancel()
+	<-done
+}
