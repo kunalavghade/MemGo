@@ -141,10 +141,14 @@ func run(args []string, logger *slog.Logger) error {
 		}
 		if deps.completer != nil {
 			extractor := worker.NewExtractor(worker.ExtractorDeps{
-				Completer: deps.completer,
-				Metadata:  deps.metadata,
-				History:   historySvc,
-				Matching:  matchingSvc,
+				Completer:  deps.completer,
+				Metadata:   deps.metadata,
+				History:    historySvc,
+				Matching:   matchingSvc,
+				Embedder:   deps.embedder,
+				Vector:     deps.vector,
+				VectorPool: vectorPool,
+				Router:     router,
 			})
 			runner.Register(models.QueueExtraction, extractor.HandleTask)
 			resolver := worker.NewConflictResolver(worker.ConflictResolverDeps{

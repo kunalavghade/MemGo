@@ -8,6 +8,7 @@ import (
 	"github.com/kunalavghade/MemGo/internal/history"
 	"github.com/kunalavghade/MemGo/internal/matching"
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/internal/storage"
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 	"github.com/kunalavghade/MemGo/internal/worker"
 	"github.com/kunalavghade/MemGo/llmcpp"
@@ -96,5 +97,54 @@ func TestExtractorRejectsInvalidPayload(t *testing.T) {
 	})
 	if !errors.Is(err, models.ErrNonRetryable) {
 		t.Fatalf("got error %v want ErrNonRetryable", err)
+	}
+}
+
+func TestExtractorRoutesDuplicateToConflictQueue(t *testing.T) {
+	store := memory.NewStore()
+	hist := history.NewService(store)
+	matcher := matching.NewService(store)
+	ctx := context.Background()
+
+	if err := store.UpsertBatch(ctx, storage.IndexSpec{TenantID: "t-1"}, []storage.VectorRecord{{
+		MemoryID:   "mem-existing",
+		TenantID:   "t-1",
+		MemoryType: models.MemoryTypePreference,
+		Version:    1,
+		Embedding:  []float32{0.6, 0.8},
+	}}); err != nil {
+		t.Fatalf("seed vector: %v", err)
+	}
+
+	extractor := worker.NewExtractor(worker.ExtractorDeps{
+		Completer:      stubCompleter{output: `[{"memory_type":"preference","content":"really prefers Go","importance":0.9}]`},
+		Metadata:       store,
+		History:        hist,
+		Matching:       matcher,
+		Embedder:       &stubEmbedder{},
+		Vector:         store,
+		DedupThreshold: 0.85,
+	})
+
+	err := extractor.HandleTask(ctx, models.Task{
+		ID:        "extract-dup",
+		QueueName: models.QueueExtraction,
+		Payload:   map[string]any{"tenant_id": "t-1", "text": "I really prefer Go"},
+	})
+	if err != nil {
+		t.Fatalf("handle extract dup: %v", err)
+	}
+
+	events, err := hist.ListSince(ctx, "t-1", 0, 10)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("expected no new memory created on duplicate, got events=%+v err=%v", events, err)
+	}
+
+	conflictTask, err := matcher.Poll(ctx, models.QueueConflict)
+	if err != nil {
+		t.Fatalf("expected conflict task enqueued, got err=%v", err)
+	}
+	if conflictTask.Payload["memory_id"] != "mem-existing" || conflictTask.Payload["candidate_content"] != "really prefers Go" {
+		t.Fatalf("unexpected conflict payload: %+v", conflictTask.Payload)
 	}
 }
