@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/kunalavghade/MemGo/internal/frontend"
 	"github.com/kunalavghade/MemGo/internal/history"
@@ -153,5 +154,112 @@ func TestServerRejectsUnknownField(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("got status %d want 400", rec.Code)
+	}
+}
+
+func TestServerUpdateConflictAndDelete(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata:    store,
+		History:     history.NewService(store),
+		Matching:    matching.NewService(store),
+		Checkpoints: store,
+	})
+	handler := srv.Handler()
+
+	createReq := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","memory_type":"preference","content":"initial"}`))
+	createRec := httptest.NewRecorder()
+	handler.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status %d body=%s", createRec.Code, createRec.Body.String())
+	}
+
+	var created struct {
+		Memory models.Memory `json:"memory"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+
+	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/memories/"+created.Memory.ID, bytes.NewBufferString(`{"expected_version":1,"content":"updated"}`))
+	patchReq.Header.Set("X-Tenant-ID", "t-1")
+	patchRec := httptest.NewRecorder()
+	handler.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("patch status %d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+
+	var patched struct {
+		Memory models.Memory `json:"memory"`
+	}
+	if err := json.Unmarshal(patchRec.Body.Bytes(), &patched); err != nil {
+		t.Fatalf("unmarshal patch: %v", err)
+	}
+	if patched.Memory.Version != 2 || patched.Memory.Content != "updated" {
+		t.Fatalf("unexpected patched memory: %+v", patched.Memory)
+	}
+
+	staleReq := httptest.NewRequest(http.MethodPatch, "/v1/memories/"+created.Memory.ID, bytes.NewBufferString(`{"expected_version":1,"content":"stale"}`))
+	staleReq.Header.Set("X-Tenant-ID", "t-1")
+	staleRec := httptest.NewRecorder()
+	handler.ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusConflict {
+		t.Fatalf("stale patch status %d want 409", staleRec.Code)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/v1/memories/"+created.Memory.ID, nil)
+	delReq.Header.Set("X-Tenant-ID", "t-1")
+	delRec := httptest.NewRecorder()
+	handler.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete status %d body=%s", delRec.Code, delRec.Body.String())
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/memories/"+created.Memory.ID, nil)
+	getReq.Header.Set("X-Tenant-ID", "t-1")
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusNotFound {
+		t.Fatalf("get after delete status %d want 404", getRec.Code)
+	}
+}
+
+func TestServerSessionConsistencyWait(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata:     store,
+		Lexical:      lexicalAdapter{store: store},
+		History:      history.NewService(store),
+		Checkpoints:  store,
+		StoreTimeout: 25 * time.Millisecond,
+	})
+	handler := srv.Handler()
+
+	searchBody := `{"tenant_id":"t-1","query":"go","consistency":"session","min_event_id":5}`
+	lagReq := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(searchBody))
+	lagRec := httptest.NewRecorder()
+	handler.ServeHTTP(lagRec, lagReq)
+
+	var lagResult models.SearchResult
+	if err := json.Unmarshal(lagRec.Body.Bytes(), &lagResult); err != nil {
+		t.Fatalf("unmarshal lag search: %v", err)
+	}
+	if len(lagResult.DegradedStores) != 1 || lagResult.DegradedStores[0] != "checkpoint_wait" {
+		t.Fatalf("got degraded_stores %v want [checkpoint_wait]", lagResult.DegradedStores)
+	}
+
+	if err := store.AdvanceCheckpoint(context.Background(), "local-default", "t-1", 5, "active"); err != nil {
+		t.Fatalf("advance checkpoint: %v", err)
+	}
+	okReq := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(searchBody))
+	okRec := httptest.NewRecorder()
+	handler.ServeHTTP(okRec, okReq)
+
+	var okResult models.SearchResult
+	if err := json.Unmarshal(okRec.Body.Bytes(), &okResult); err != nil {
+		t.Fatalf("unmarshal ok search: %v", err)
+	}
+	if len(okResult.DegradedStores) != 0 {
+		t.Fatalf("expected no degraded stores after checkpoint caught up, got %v", okResult.DegradedStores)
 	}
 }

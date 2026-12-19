@@ -26,6 +26,10 @@ const (
 	maxSearchLimit  = 100
 )
 
+type CheckpointReader interface {
+	GetCheckpoint(ctx context.Context, profileName string, tenantID string) (int64, error)
+}
+
 type Dependencies struct {
 	Metadata       storage.MetadataStore
 	Vector         storage.VectorStore
@@ -33,6 +37,7 @@ type Dependencies struct {
 	Graph          storage.GraphStore
 	History        *history.Service
 	Matching       *matching.Service
+	Checkpoints    CheckpointReader
 	Router         *storage.Router
 	StoreTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -76,6 +81,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /readyz", s.handleReady)
 	s.mux.HandleFunc("POST /v1/memories", s.handleCreateMemory)
 	s.mux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
+	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
+	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
 	s.mux.HandleFunc("POST /v1/memories/search", s.handleSearch)
 }
 
@@ -221,13 +228,179 @@ func (s *Server) handleGetMemory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, memory)
 }
 
+type updateMemoryRequest struct {
+	ExpectedVersion int64             `json:"expected_version"`
+	MemoryType      models.MemoryType `json:"memory_type,omitempty"`
+	Content         *string           `json:"content,omitempty"`
+	Importance      *float64          `json:"importance,omitempty"`
+	Confidence      *float64          `json:"confidence,omitempty"`
+	Metadata        map[string]any    `json:"metadata,omitempty"`
+}
+
+func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.Header.Get(headerTenantID)
+	memoryID := r.PathValue("id")
+	if tenantID == "" || memoryID == "" {
+		writeError(w, http.StatusBadRequest, "X-Tenant-ID header and memory id are required")
+		return
+	}
+
+	var req updateMemoryRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.ExpectedVersion < 1 {
+		writeError(w, http.StatusBadRequest, "expected_version must be at least 1")
+		return
+	}
+
+	existing, err := s.deps.Metadata.GetByID(r.Context(), tenantID, memoryID)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	updated := existing
+	if req.MemoryType != "" {
+		updated.MemoryType = req.MemoryType
+	}
+	if req.Content != nil {
+		updated.Content = *req.Content
+	}
+	if req.Importance != nil {
+		updated.Importance = *req.Importance
+	}
+	if req.Confidence != nil {
+		updated.Confidence = *req.Confidence
+	}
+	if req.Metadata != nil {
+		updated.Metadata = req.Metadata
+	}
+	updated.UpdatedAt = time.Now().UTC()
+
+	event, err := s.deps.History.Append(r.Context(), history.AppendRequest{
+		MemoryID:        updated.ID,
+		TenantID:        updated.TenantID,
+		EventType:       models.EventMemoryUpdated,
+		ExpectedVersion: req.ExpectedVersion,
+		Payload: map[string]any{
+			"memory_type": updated.MemoryType,
+			"content":     updated.Content,
+		},
+	})
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	updated.Version = event.Version
+	updated.LastEventID = event.EventID
+	stored, err := s.deps.Metadata.Update(r.Context(), updated)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	taskID, syncMatched, err := s.enqueueProjection(r.Context(), stored, event)
+	if err != nil {
+		s.deps.Logger.Error("enqueue update indexing task failed", "request_id", w.Header().Get(headerRequestID), "memory_id", stored.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to schedule indexing task")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, createMemoryResponse{
+		Memory:      stored,
+		EventID:     event.EventID,
+		TaskID:      taskID,
+		SyncMatched: syncMatched,
+	})
+}
+
+type deleteMemoryResponse struct {
+	MemoryID    string `json:"memory_id"`
+	EventID     int64  `json:"event_id"`
+	TaskID      string `json:"task_id"`
+	SyncMatched bool   `json:"sync_matched"`
+}
+
+func (s *Server) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.Header.Get(headerTenantID)
+	memoryID := r.PathValue("id")
+	if tenantID == "" || memoryID == "" {
+		writeError(w, http.StatusBadRequest, "X-Tenant-ID header and memory id are required")
+		return
+	}
+
+	existing, err := s.deps.Metadata.GetByID(r.Context(), tenantID, memoryID)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	event, err := s.deps.History.Append(r.Context(), history.AppendRequest{
+		MemoryID:        existing.ID,
+		TenantID:        existing.TenantID,
+		EventType:       models.EventMemoryDeleted,
+		ExpectedVersion: existing.Version,
+		Payload: map[string]any{
+			"memory_type": existing.MemoryType,
+		},
+	})
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	if err := s.deps.Metadata.Delete(r.Context(), tenantID, memoryID); err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	taskID, syncMatched, err := s.enqueueProjection(r.Context(), existing, event)
+	if err != nil {
+		s.deps.Logger.Error("enqueue delete indexing task failed", "request_id", w.Header().Get(headerRequestID), "memory_id", existing.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to schedule delete projection task")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, deleteMemoryResponse{
+		MemoryID:    existing.ID,
+		EventID:     event.EventID,
+		TaskID:      taskID,
+		SyncMatched: syncMatched,
+	})
+}
+
+func (s *Server) enqueueProjection(ctx context.Context, memory models.Memory, event models.HistoryEvent) (string, bool, error) {
+	taskID := newID()
+	if s.deps.Matching == nil {
+		return taskID, false, nil
+	}
+	matched, err := s.deps.Matching.Enqueue(ctx, models.Task{
+		ID:        taskID,
+		QueueName: models.QueueIndexing,
+		Payload: map[string]any{
+			"tenant_id":   memory.TenantID,
+			"memory_id":   memory.ID,
+			"memory_type": memory.MemoryType,
+			"event_type":  event.EventType,
+			"version":     event.Version,
+			"event_id":    event.EventID,
+		},
+	})
+	return taskID, matched, err
+}
+
 type searchRequest struct {
-	TenantID   string            `json:"tenant_id"`
-	MemoryType models.MemoryType `json:"memory_type,omitempty"`
-	Query      string            `json:"query"`
-	Embedding  []float32         `json:"embedding,omitempty"`
-	Filter     map[string]any    `json:"filter,omitempty"`
-	Limit      int               `json:"limit,omitempty"`
+	TenantID    string                 `json:"tenant_id"`
+	MemoryType  models.MemoryType      `json:"memory_type,omitempty"`
+	Query       string                 `json:"query"`
+	Embedding   []float32              `json:"embedding,omitempty"`
+	Filter      map[string]any         `json:"filter,omitempty"`
+	Limit       int                    `json:"limit,omitempty"`
+	Consistency models.ConsistencyMode `json:"consistency,omitempty"`
+	MinEventID  int64                  `json:"min_event_id,omitempty"`
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +424,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		req.Limit = maxSearchLimit
 	}
 
+	var preDegraded []string
+	if needsCheckpointWait(req.Consistency, req.MinEventID) && s.deps.Checkpoints != nil {
+		profileName := s.resolveProfileName(req.TenantID, req.MemoryType)
+		if !s.waitForCheckpoint(r.Context(), profileName, req.TenantID, req.MinEventID) {
+			preDegraded = append(preDegraded, "checkpoint_wait")
+		}
+	}
+
 	resultSets, degraded := s.scatterGather(r.Context(), req)
+	degraded = append(preDegraded, degraded...)
 	fused := FuseRRF(resultSets, defaultRRFConstant, req.Limit)
 
 	ids := make([]string, len(fused))
@@ -287,6 +469,40 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		DegradedStores: degraded,
 		LatencyMs:      time.Since(start).Milliseconds(),
 	})
+}
+
+func needsCheckpointWait(mode models.ConsistencyMode, minEventID int64) bool {
+	if minEventID <= 0 {
+		return false
+	}
+	return mode == models.ConsistencySession || mode == models.ConsistencyStrong
+}
+
+func (s *Server) resolveProfileName(tenantID string, memoryType models.MemoryType) string {
+	if s.deps.Router == nil {
+		return "local-default"
+	}
+	return s.deps.Router.Resolve(tenantID, memoryType).Name
+}
+
+func (s *Server) waitForCheckpoint(ctx context.Context, profileName string, tenantID string, minEventID int64) bool {
+	waitCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
+	defer cancel()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		cp, err := s.deps.Checkpoints.GetCheckpoint(waitCtx, profileName, tenantID)
+		if err == nil && cp >= minEventID {
+			return true
+		}
+		select {
+		case <-waitCtx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]models.ScoredHit, []string) {

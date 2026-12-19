@@ -90,6 +90,49 @@ func (s *Store) GetByIDs(ctx context.Context, tenantID string, memoryIDs []strin
 	return out, nil
 }
 
+func (s *Store) Update(ctx context.Context, m models.Memory) (models.Memory, error) {
+	metadataJSON, err := marshalMap(m.Metadata)
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE memories
+		SET memory_type = $3,
+		    content = $4,
+		    importance = $5,
+		    confidence = $6,
+		    metadata = $7,
+		    version = $8,
+		    last_event_id = $9,
+		    updated_at = $10
+		WHERE tenant_id = $1 AND id = $2 AND version < $8
+	`,
+		m.TenantID, m.ID, string(m.MemoryType), m.Content,
+		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID, m.UpdatedAt,
+	)
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("updating memory %s: %w", m.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return models.Memory{}, models.ErrNotFound
+	}
+	return m, nil
+}
+
+func (s *Store) Delete(ctx context.Context, tenantID string, memoryID string) error {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM memories
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, memoryID)
+	if err != nil {
+		return fmt.Errorf("deleting memory %s: %w", memoryID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return models.ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) FilterIDs(ctx context.Context, tenantID string, filter map[string]any, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 100

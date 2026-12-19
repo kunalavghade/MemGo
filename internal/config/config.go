@@ -27,6 +27,9 @@ type Config struct {
 	ChromaDBTenant      string
 	ChromaDBDatabase    string
 	ChromaDBAPIKey      string
+	QdrantURL           string
+	QdrantAPIKey        string
+	QdrantQuantization  string
 	EmbeddingURL        string
 	EmbeddingModel      string
 	EmbeddingDimensions int
@@ -44,19 +47,22 @@ type Config struct {
 
 func LoadFromEnv() (Config, error) {
 	cfg := Config{
-		Role:             Role(os.Getenv("MEMGO_ROLE")),
-		HTTPAddr:         os.Getenv("MEMGO_HTTP_ADDR"),
-		GRPCAddr:         os.Getenv("MEMGO_GRPC_ADDR"),
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
-		VectorProvider:   os.Getenv("VECTOR_STORE_PROVIDER"),
-		ChromaDBURL:      os.Getenv("CHROMADB_URL"),
-		ChromaDBTenant:   os.Getenv("CHROMADB_TENANT"),
-		ChromaDBDatabase: os.Getenv("CHROMADB_DATABASE"),
-		ChromaDBAPIKey:   os.Getenv("CHROMADB_API_KEY"),
-		EmbeddingURL:     os.Getenv("MEMGO_EMBEDDING_URL"),
-		EmbeddingModel:   os.Getenv("MEMGO_EMBEDDING_MODEL"),
-		EmbeddingAPIKey:  os.Getenv("MEMGO_EMBEDDING_API_KEY"),
-		DefaultProfile:   os.Getenv("MEMGO_DEFAULT_PROFILE"),
+		Role:               Role(os.Getenv("MEMGO_ROLE")),
+		HTTPAddr:           os.Getenv("MEMGO_HTTP_ADDR"),
+		GRPCAddr:           os.Getenv("MEMGO_GRPC_ADDR"),
+		DatabaseURL:        os.Getenv("DATABASE_URL"),
+		VectorProvider:     os.Getenv("VECTOR_STORE_PROVIDER"),
+		ChromaDBURL:        os.Getenv("CHROMADB_URL"),
+		ChromaDBTenant:     os.Getenv("CHROMADB_TENANT"),
+		ChromaDBDatabase:   os.Getenv("CHROMADB_DATABASE"),
+		ChromaDBAPIKey:     os.Getenv("CHROMADB_API_KEY"),
+		QdrantURL:          os.Getenv("QDRANT_URL"),
+		QdrantAPIKey:       os.Getenv("QDRANT_API_KEY"),
+		QdrantQuantization: os.Getenv("QDRANT_QUANTIZATION"),
+		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
+		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
+		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
+		DefaultProfile:     os.Getenv("MEMGO_DEFAULT_PROFILE"),
 	}
 
 	var errs []error
@@ -182,6 +188,9 @@ func (c Config) Validate() error {
 	}
 	if c.VectorProvider == "chromadb" && c.ChromaDBURL == "" {
 		errs = append(errs, errors.New("CHROMADB_URL is required when VECTOR_STORE_PROVIDER=chromadb"))
+	}
+	if c.VectorProvider == "qdrant" && c.QdrantURL == "" {
+		errs = append(errs, errors.New("QDRANT_URL is required when VECTOR_STORE_PROVIDER=qdrant"))
 	}
 	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
 		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))

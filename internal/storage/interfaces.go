@@ -89,6 +89,8 @@ type MetadataStore interface {
 	Create(ctx context.Context, memory models.Memory) (models.Memory, error)
 	GetByID(ctx context.Context, tenantID string, memoryID string) (models.Memory, error)
 	GetByIDs(ctx context.Context, tenantID string, memoryIDs []string) ([]models.Memory, error)
+	Update(ctx context.Context, memory models.Memory) (models.Memory, error)
+	Delete(ctx context.Context, tenantID string, memoryID string) error
 	FilterIDs(ctx context.Context, tenantID string, filter map[string]any, limit int) ([]string, error)
 	ListUnindexed(ctx context.Context, tenantID string, afterEventID int64, limit int) ([]models.HistoryEvent, error)
 }

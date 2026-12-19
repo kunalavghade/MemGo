@@ -85,6 +85,28 @@ func (s *Store) GetByIDs(_ context.Context, tenantID string, memoryIDs []string)
 	return out, nil
 }
 
+func (s *Store) Update(_ context.Context, m models.Memory) (models.Memory, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := memoryKey(m.TenantID, m.ID)
+	if _, ok := s.memories[key]; !ok {
+		return models.Memory{}, models.ErrNotFound
+	}
+	s.memories[key] = m
+	return m, nil
+}
+
+func (s *Store) Delete(_ context.Context, tenantID string, memoryID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := memoryKey(tenantID, memoryID)
+	if _, ok := s.memories[key]; !ok {
+		return models.ErrNotFound
+	}
+	delete(s.memories, key)
+	return nil
+}
+
 func (s *Store) FilterIDs(_ context.Context, tenantID string, _ map[string]any, limit int) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -123,6 +123,7 @@ func run(args []string, logger *slog.Logger) error {
 			Graph:          deps.graph,
 			History:        historySvc,
 			Matching:       matchingSvc,
+			Checkpoints:    deps.checkpoints,
 			Router:         router,
 			StoreTimeout:   cfg.StoreTimeout,
 			RequestTimeout: cfg.RequestTimeout,
@@ -237,12 +238,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 	vectorProvider := "pgvector"
 	closeVector := func() {}
 	if cfg.VectorProvider != "" && cfg.VectorProvider != "pgvector" {
-		opened, err := storage.DefaultRegistry().OpenVector(startupCtx, cfg.VectorProvider, map[string]any{
-			"url":      cfg.ChromaDBURL,
-			"tenant":   cfg.ChromaDBTenant,
-			"database": cfg.ChromaDBDatabase,
-			"api_key":  cfg.ChromaDBAPIKey,
-		})
+		opened, err := storage.DefaultRegistry().OpenVector(startupCtx, cfg.VectorProvider, vectorDriverConfig(cfg))
 		if err != nil {
 			closeEmbedder()
 			_ = pgStore.Close()
@@ -280,6 +276,26 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			_ = pgStore.Close()
 		},
 	}, nil
+}
+
+func vectorDriverConfig(cfg config.Config) map[string]any {
+	switch cfg.VectorProvider {
+	case "chromadb":
+		return map[string]any{
+			"url":      cfg.ChromaDBURL,
+			"tenant":   cfg.ChromaDBTenant,
+			"database": cfg.ChromaDBDatabase,
+			"api_key":  cfg.ChromaDBAPIKey,
+		}
+	case "qdrant":
+		return map[string]any{
+			"url":          cfg.QdrantURL,
+			"api_key":      cfg.QdrantAPIKey,
+			"quantization": cfg.QdrantQuantization,
+		}
+	default:
+		return map[string]any{}
+	}
 }
 
 type memoryLexicalAdapter struct {
