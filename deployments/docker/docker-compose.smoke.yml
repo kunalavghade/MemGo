@@ -1,0 +1,18 @@
+services:
+  chromadb:
+    image: chromadb/chroma:latest
+    ports:
+      - "${CHROMADB_PORT:-8000}:8000"
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+
+  neo4j:
+    image: neo4j:5
+    environment:
+      NEO4J_AUTH: neo4j/memgo_dev_password
+    ports:
+      - "${NEO4J_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"

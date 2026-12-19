@@ -1,4 +1,4 @@
-.PHONY: fmt vet test test-integration build build-all helm-lint compose-up compose-down run e2e e2e-bench
+.PHONY: fmt vet test test-integration test-smoke smoke-up smoke-down build build-all helm-lint compose-up compose-down run e2e e2e-bench
 
 MODE ?= memory
 BASE_URL ?= http://localhost:8080
@@ -17,6 +17,21 @@ test:
 
 test-integration:
 	DATABASE_URL=$${DATABASE_URL:-postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=disable} go test -tags integration -race -count=1 -v ./internal/storage/postgres
+
+test-smoke:
+	CHROMADB_URL=$${CHROMADB_URL:-http://localhost:8000} \
+	QDRANT_URL=$${QDRANT_URL:-http://localhost:6333} \
+	NEO4J_URL=$${NEO4J_URL:-http://localhost:7474} \
+	NEO4J_USER=$${NEO4J_USER:-neo4j} \
+	NEO4J_PASSWORD=$${NEO4J_PASSWORD:-memgo_dev_password} \
+	go test -tags integration -race -count=1 -v ./internal/storage/vector/chromadb ./internal/storage/vector/qdrant ./internal/storage/vector/milvus ./internal/storage/graph/neo4j
+
+smoke-up:
+	docker compose -f deployments/docker/docker-compose.smoke.yml up -d
+	until curl -sf http://localhost:$${NEO4J_PORT:-7474} >/dev/null; do sleep 2; done
+
+smoke-down:
+	docker compose -f deployments/docker/docker-compose.smoke.yml down
 
 build:
 	go build -o bin/memgo ./cmd/memgo
