@@ -25,14 +25,15 @@ import (
 )
 
 type runtimeDeps struct {
-	metadata storage.MetadataStore
-	vector   storage.VectorStore
-	lexical  storage.LexicalStore
-	graph    storage.GraphStore
-	events   history.EventRepository
-	tasks    matching.TaskRepository
-	profile  storage.Profile
-	closeFn  func()
+	metadata    storage.MetadataStore
+	vector      storage.VectorStore
+	lexical     storage.LexicalStore
+	graph       storage.GraphStore
+	events      history.EventRepository
+	tasks       matching.TaskRepository
+	checkpoints worker.CheckpointStore
+	profile     storage.Profile
+	closeFn     func()
 }
 
 func main() {
@@ -93,22 +94,15 @@ func run(args []string, logger *slog.Logger) error {
 			MaxRetries:  cfg.MaxRetries,
 			Logger:      logger,
 		})
-		runner.Register(models.QueueIndexing, func(taskCtx context.Context, task models.Task) error {
-			tenantID, _ := task.Payload["tenant_id"].(string)
-			memoryID, _ := task.Payload["memory_id"].(string)
-			mem, err := deps.metadata.GetByID(taskCtx, tenantID, memoryID)
-			if err != nil {
-				return err
-			}
-			return deps.lexical.UpsertBatch(taskCtx, tenantID, []models.LexicalDoc{{
-				MemoryID:   mem.ID,
-				TenantID:   mem.TenantID,
-				MemoryType: mem.MemoryType,
-				Version:    mem.Version,
-				Content:    mem.Content,
-				Metadata:   mem.Metadata,
-			}})
+		projector := worker.NewProjector(worker.ProjectorDeps{
+			Metadata:    deps.metadata,
+			Vector:      deps.vector,
+			Lexical:     deps.lexical,
+			Graph:       deps.graph,
+			Checkpoints: deps.checkpoints,
+			Router:      router,
 		})
+		runner.Register(models.QueueIndexing, projector.HandleTask)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -175,12 +169,13 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		logger.Warn("DATABASE_URL not set, running with ephemeral in-memory store")
 		memStore := memory.NewStore()
 		return runtimeDeps{
-			metadata: memStore,
-			vector:   memStore,
-			lexical:  &memoryLexicalAdapter{store: memStore},
-			graph:    memStore,
-			events:   memStore,
-			tasks:    memStore,
+			metadata:    memStore,
+			vector:      memStore,
+			lexical:     &memoryLexicalAdapter{store: memStore},
+			graph:       memStore,
+			events:      memStore,
+			tasks:       memStore,
+			checkpoints: memStore,
 			profile: storage.Profile{
 				Name:      cfg.DefaultProfile,
 				Vector:    storage.BackendConfig{Provider: "in-memory", Metric: storage.MetricCosine},
@@ -225,12 +220,13 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 	}
 
 	return runtimeDeps{
-		metadata: pgStore,
-		vector:   vectorStore,
-		lexical:  pgStore.Lexical(),
-		graph:    pgStore.Graph(),
-		events:   pgStore,
-		tasks:    pgStore,
+		metadata:    pgStore,
+		vector:      vectorStore,
+		lexical:     pgStore.Lexical(),
+		graph:       pgStore.Graph(),
+		events:      pgStore,
+		tasks:       pgStore,
+		checkpoints: pgStore,
 		profile: storage.Profile{
 			Name:      cfg.DefaultProfile,
 			Vector:    storage.BackendConfig{Provider: vectorProvider, Metric: storage.MetricCosine},

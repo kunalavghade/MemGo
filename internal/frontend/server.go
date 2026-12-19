@@ -184,6 +184,7 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 				"tenant_id":   stored.TenantID,
 				"memory_id":   stored.ID,
 				"memory_type": stored.MemoryType,
+				"event_type":  event.EventType,
 				"version":     stored.Version,
 				"event_id":    event.EventID,
 			},

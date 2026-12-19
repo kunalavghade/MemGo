@@ -13,24 +13,26 @@ import (
 )
 
 type Store struct {
-	mu       sync.RWMutex
-	memories map[string]models.Memory
-	events   []models.HistoryEvent
-	nextID   int64
-	tasks    map[string]models.Task
-	taskSeq  []string
-	vectors  map[string]storage.VectorRecord
-	docs     map[string]models.LexicalDoc
-	edges    map[string][]models.Edge
+	mu          sync.RWMutex
+	memories    map[string]models.Memory
+	events      []models.HistoryEvent
+	nextID      int64
+	tasks       map[string]models.Task
+	taskSeq     []string
+	vectors     map[string]storage.VectorRecord
+	docs        map[string]models.LexicalDoc
+	edges       map[string][]models.Edge
+	checkpoints map[string]int64
 }
 
 func NewStore() *Store {
 	return &Store{
-		memories: make(map[string]models.Memory),
-		tasks:    make(map[string]models.Task),
-		vectors:  make(map[string]storage.VectorRecord),
-		docs:     make(map[string]models.LexicalDoc),
-		edges:    make(map[string][]models.Edge),
+		memories:    make(map[string]models.Memory),
+		tasks:       make(map[string]models.Task),
+		vectors:     make(map[string]storage.VectorRecord),
+		docs:        make(map[string]models.LexicalDoc),
+		edges:       make(map[string][]models.Edge),
+		checkpoints: make(map[string]int64),
 	}
 }
 
@@ -336,6 +338,22 @@ func (s *Store) Traverse(_ context.Context, tenantID string, startIDs []string, 
 		}
 	}
 	return sortAndLimit(hits, limit), nil
+}
+
+func (s *Store) GetCheckpoint(_ context.Context, profileName string, tenantID string) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.checkpoints[memoryKey(profileName, tenantID)], nil
+}
+
+func (s *Store) AdvanceCheckpoint(_ context.Context, profileName string, tenantID string, eventID int64, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := memoryKey(profileName, tenantID)
+	if eventID > s.checkpoints[key] {
+		s.checkpoints[key] = eventID
+	}
+	return nil
 }
 
 func memoryKey(tenantID string, memoryID string) string {
