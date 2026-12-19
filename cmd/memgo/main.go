@@ -147,6 +147,13 @@ func run(args []string, logger *slog.Logger) error {
 				Matching:  matchingSvc,
 			})
 			runner.Register(models.QueueExtraction, extractor.HandleTask)
+			resolver := worker.NewConflictResolver(worker.ConflictResolverDeps{
+				Completer: deps.completer,
+				Metadata:  deps.metadata,
+				History:   historySvc,
+				Matching:  matchingSvc,
+			})
+			runner.Register(models.QueueConflict, resolver.HandleTask)
 		}
 		wg.Add(1)
 		go func() {
