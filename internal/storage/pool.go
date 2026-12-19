@@ -5,6 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
+)
+
+const (
+	defaultCircuitThreshold = 5
+	defaultCircuitCooldown  = 30 * time.Second
 )
 
 type Pool struct {
@@ -68,10 +74,11 @@ func (p *Pool) OpenProfiles(ctx context.Context, profiles []Profile) error {
 			}
 			return fmt.Errorf("opening vector store %q for profile %q: %w", provider, profile.Name, err)
 		}
-		opened = append(opened, store)
+		wrapped := NewCircuitVectorStore(store, defaultCircuitThreshold, defaultCircuitCooldown)
+		opened = append(opened, wrapped)
 		p.mu.Lock()
-		p.storesByName[profile.Name] = store
-		p.owned = append(p.owned, store)
+		p.storesByName[profile.Name] = wrapped
+		p.owned = append(p.owned, wrapped)
 		p.mu.Unlock()
 	}
 	return nil
