@@ -31,6 +31,13 @@ Run tests with the race detector:
 go test -race ./...
 ```
 
+Run live PostgreSQL + `pgvector` integration tests:
+
+```bash
+DATABASE_URL=postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=disable \
+  go test -tags integration -race -count=1 ./internal/storage/postgres
+```
+
 ## Repository Layout
 
 ```text
