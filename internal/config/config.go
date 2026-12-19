@@ -42,6 +42,9 @@ type Config struct {
 	EmbeddingModel      string
 	EmbeddingDimensions int
 	EmbeddingAPIKey     string
+	RerankURL           string
+	RerankModel         string
+	RerankAPIKey        string
 	StorageConfigPath   string
 	DefaultProfile      string
 	RequestTimeout      time.Duration
@@ -81,6 +84,9 @@ func LoadFromEnv() (Config, error) {
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
+		RerankURL:          os.Getenv("MEMGO_RERANK_URL"),
+		RerankModel:        os.Getenv("MEMGO_RERANK_MODEL"),
+		RerankAPIKey:       os.Getenv("MEMGO_RERANK_API_KEY"),
 		StorageConfigPath:  os.Getenv("MEMGO_STORAGE_CONFIG"),
 		DefaultProfile:     os.Getenv("MEMGO_DEFAULT_PROFILE"),
 	}

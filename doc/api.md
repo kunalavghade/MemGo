@@ -107,6 +107,9 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_EMBEDDING_MODEL` | empty | Required when `MEMGO_EMBEDDING_URL` is set |
 | `MEMGO_EMBEDDING_DIMENSIONS` | `0` | Expected vector dimension (strict check when `> 0`) |
 | `MEMGO_EMBEDDING_API_KEY` | empty | Optional Bearer token |
+| `MEMGO_RERANK_URL` | empty | Enables cross-encoder reranking via `/v1/rerank` (Cohere/BGE/vLLM) |
+| `MEMGO_RERANK_MODEL` | empty | Optional reranker model name |
+| `MEMGO_RERANK_API_KEY` | empty | Optional Bearer token |
 | `MEMGO_STORAGE_CONFIG` | empty | Path to JSON storage profile config (see `deployments/docker/storage-profiles.example.json`) |
 | `MEMGO_DEFAULT_PROFILE` | `local-default` | Default storage profile name |
 | `MEMGO_REQUEST_TIMEOUT` | `10s` | Per-request timeout |

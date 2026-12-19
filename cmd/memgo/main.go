@@ -171,6 +171,20 @@ func run(args []string, logger *slog.Logger) error {
 		}()
 	}
 
+	var reranker frontend.Reranker
+	if cfg.RerankURL != "" {
+		r, err := frontend.NewHTTPReranker(frontend.HTTPRerankerConfig{
+			BaseURL: cfg.RerankURL,
+			Model:   cfg.RerankModel,
+			APIKey:  cfg.RerankAPIKey,
+			Timeout: cfg.StoreTimeout,
+		})
+		if err != nil {
+			return fmt.Errorf("initializing reranker: %w", err)
+		}
+		reranker = r
+	}
+
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleFrontend {
 		srv := frontend.NewServer(frontend.Dependencies{
 			Metadata:       deps.metadata,
@@ -179,6 +193,7 @@ func run(args []string, logger *slog.Logger) error {
 			Lexical:        deps.lexical,
 			Graph:          deps.graph,
 			Embedder:       deps.embedder,
+			Reranker:       reranker,
 			History:        historySvc,
 			Matching:       matchingSvc,
 			Checkpoints:    deps.checkpoints,

@@ -48,6 +48,7 @@ type Dependencies struct {
 	Lexical        storage.LexicalStore
 	Graph          storage.GraphStore
 	Embedder       QueryEmbedder
+	Reranker       Reranker
 	History        *history.Service
 	Matching       *matching.Service
 	Checkpoints    CheckpointReader
@@ -710,6 +711,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items = ApplyRankingSignals(items, time.Now().UTC(), DefaultRankingWeights())
+	if s.deps.Reranker != nil && req.Query != "" && len(items) > 1 {
+		rerankCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
+		reranked, err := s.deps.Reranker.Rerank(rerankCtx, req.Query, items)
+		cancel()
+		if err != nil {
+			degraded = append(degraded, "reranker")
+			s.metrics.RecordSearchDegraded(1)
+		} else {
+			items = reranked
+		}
+	}
 
 	writeJSON(w, http.StatusOK, models.SearchResult{
 		Items:          items,
