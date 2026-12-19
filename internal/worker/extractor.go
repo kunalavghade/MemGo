@@ -19,6 +19,7 @@ import (
 
 const (
 	defaultMaxExtractedFacts = 20
+	defaultDedupThreshold    = 0.85
 	extractionSystemPrompt   = "Extract durable facts about the user or project as a JSON array of objects with keys memory_type (profile|preference|skill|semantic|episodic), content (string), and importance (0..1). Return only JSON."
 )
 
@@ -27,11 +28,16 @@ type LLMCompleter interface {
 }
 
 type ExtractorDeps struct {
-	Completer LLMCompleter
-	Metadata  storage.MetadataStore
-	History   *history.Service
-	Matching  *matching.Service
-	MaxFacts  int
+	Completer      LLMCompleter
+	Metadata       storage.MetadataStore
+	History        *history.Service
+	Matching       *matching.Service
+	Embedder       Embedder
+	Vector         storage.VectorStore
+	VectorPool     VectorPool
+	Router         *storage.Router
+	DedupThreshold float64
+	MaxFacts       int
 }
 
 type Extractor struct {
@@ -42,6 +48,9 @@ type Extractor struct {
 func NewExtractor(deps ExtractorDeps) *Extractor {
 	if deps.MaxFacts <= 0 {
 		deps.MaxFacts = defaultMaxExtractedFacts
+	}
+	if deps.DedupThreshold <= 0 {
+		deps.DedupThreshold = defaultDedupThreshold
 	}
 	return &Extractor{
 		deps: deps,
@@ -81,6 +90,27 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 	}
 
 	for idx, fact := range facts {
+		memType := normalizeMemoryType(fact.MemoryType)
+		duplicateID, err := e.findDuplicate(ctx, tenantID, memType, fact.Content)
+		if err != nil {
+			return fmt.Errorf("checking duplicate for extracted fact %d: %w", idx, err)
+		}
+		if duplicateID != "" && e.deps.Matching != nil {
+			_, err := e.deps.Matching.Enqueue(ctx, models.Task{
+				ID:        hashUUID(fmt.Sprintf("conflict:%s:%d", task.ID, idx)),
+				QueueName: models.QueueConflict,
+				Payload: map[string]any{
+					"tenant_id":         tenantID,
+					"memory_id":         duplicateID,
+					"candidate_content": fact.Content,
+				},
+			})
+			if err != nil {
+				return fmt.Errorf("enqueueing conflict task for duplicate memory %s: %w", duplicateID, err)
+			}
+			continue
+		}
+
 		memoryID := deterministicMemoryID(task.ID, idx)
 		event, err := e.deps.History.Append(ctx, history.AppendRequest{
 			MemoryID:        memoryID,
@@ -137,6 +167,65 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 		}
 	}
 	return nil
+}
+
+func (e *Extractor) findDuplicate(ctx context.Context, tenantID string, memType models.MemoryType, content string) (string, error) {
+	if e.deps.Embedder == nil {
+		return "", nil
+	}
+	profile := storage.Profile{Name: "local-default", Isolation: storage.IsolationSharedFilter}
+	if e.deps.Router != nil {
+		profile = e.deps.Router.Resolve(tenantID, memType)
+	}
+	vector := e.deps.Vector
+	if e.deps.VectorPool != nil && profile.Name != "" {
+		if pooled := e.deps.VectorPool.Vector(profile.Name); pooled != nil {
+			vector = pooled
+		}
+	}
+	if vector == nil {
+		return "", nil
+	}
+
+	vectors, err := e.deps.Embedder.EmbedBatch(ctx, []string{content})
+	if err != nil {
+		return "", fmt.Errorf("embedding candidate fact: %w", err)
+	}
+	if len(vectors) != 1 || len(vectors[0]) == 0 {
+		return "", nil
+	}
+
+	modelID := profile.Vector.EmbeddingModel
+	if modelID == "" {
+		modelID = e.deps.Embedder.ModelID()
+	}
+	dims := profile.Vector.Dimensions
+	if dims <= 0 {
+		dims = e.deps.Embedder.Dimensions()
+	}
+	metric := profile.Vector.Metric
+	if metric == "" {
+		metric = storage.MetricCosine
+	}
+
+	hits, err := vector.Search(ctx, storage.IndexSpec{
+		Profile:    profile.Name,
+		TenantID:   tenantID,
+		ModelID:    modelID,
+		Dimensions: dims,
+		Metric:     metric,
+		Isolation:  profile.Isolation,
+	}, storage.VectorQuery{
+		Embedding: vectors[0],
+		Limit:     1,
+	})
+	if err != nil {
+		return "", fmt.Errorf("searching for duplicate memory: %w", err)
+	}
+	if len(hits) == 0 || hits[0].Score < e.deps.DedupThreshold {
+		return "", nil
+	}
+	return hits[0].MemoryID, nil
 }
 
 func parseExtractedFacts(raw string, maxFacts int) ([]extractedFact, error) {
