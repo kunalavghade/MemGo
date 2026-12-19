@@ -115,7 +115,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Build the single CLI entrypoint (`memgo start --role=all`).
 - [ ] Implement the **Frontend** API layer (HTTP done; gRPC pending).
 - [x] Implement the **History** service for appending memory events to Postgres.
-- [ ] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment (Dockerfile & Compose done; Helm pending).
+- [x] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment.
 
 ### Phase 2: Temporal-Like Task Routing (Matching)
 - [x] Build the **Matching** service logic over Postgres.
