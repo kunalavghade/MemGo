@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: memgo
+          POSTGRES_PASSWORD: memgo_dev_password
+          POSTGRES_DB: memgo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U memgo -d memgo"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet -tags chromadb,qdrant,milvus,neo4j ./...
+      - name: Unit tests
+        run: go test -race -count=1 ./...
+      - name: Integration tests
+        env:
+          DATABASE_URL: postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=disable
+        run: go test -tags integration -race -count=1 ./internal/storage/postgres
+      - name: Build binaries
+        run: |
+          go build -o /tmp/memgo ./cmd/memgo
+          go build -tags chromadb,qdrant,milvus,neo4j -o /tmp/memgo-all ./cmd/memgo
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint Helm chart
+        run: helm lint deployments/helm/memgo
