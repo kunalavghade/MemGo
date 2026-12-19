@@ -1,0 +1,129 @@
+package models
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrNotFound          = errors.New("not found")
+	ErrConflict          = errors.New("version conflict")
+	ErrInvalidInput      = errors.New("invalid input")
+	ErrUnsupportedDriver = errors.New("unsupported driver")
+	ErrQueueEmpty        = errors.New("queue empty")
+	ErrNonRetryable      = errors.New("non-retryable error")
+)
+
+type MemoryType string
+
+const (
+	MemoryTypeProfile    MemoryType = "profile"
+	MemoryTypePreference MemoryType = "preference"
+	MemoryTypeSkill      MemoryType = "skill"
+	MemoryTypeSemantic   MemoryType = "semantic"
+	MemoryTypeEpisodic   MemoryType = "episodic"
+)
+
+type EventType string
+
+const (
+	EventMemoryCreated    EventType = "MemoryCreated"
+	EventMemoryUpdated    EventType = "MemoryUpdated"
+	EventMemoryDeleted    EventType = "MemoryDeleted"
+	EventExtractionQueued EventType = "ExtractionQueued"
+	EventIndexProjected   EventType = "IndexProjected"
+)
+
+const (
+	QueueExtraction = "extraction_queue"
+	QueueIndexing   = "indexing_queue"
+	QueueReflection = "reflection_queue"
+	QueueConflict   = "conflict_queue"
+)
+
+type TaskStatus string
+
+const (
+	TaskStatusPending   TaskStatus = "PENDING"
+	TaskStatusRunning   TaskStatus = "RUNNING"
+	TaskStatusCompleted TaskStatus = "COMPLETED"
+	TaskStatusFailed    TaskStatus = "FAILED"
+)
+
+type ConsistencyMode string
+
+const (
+	ConsistencyEventual ConsistencyMode = "eventual"
+	ConsistencySession  ConsistencyMode = "session"
+	ConsistencyStrong   ConsistencyMode = "strong"
+)
+
+type Memory struct {
+	ID          string         `json:"id"`
+	TenantID    string         `json:"tenant_id"`
+	AgentID     string         `json:"agent_id,omitempty"`
+	Namespace   string         `json:"namespace,omitempty"`
+	MemoryType  MemoryType     `json:"memory_type"`
+	Content     string         `json:"content"`
+	Importance  float64        `json:"importance"`
+	Confidence  float64        `json:"confidence"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+	Version     int64          `json:"version"`
+	LastEventID int64          `json:"last_event_id"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	ExpiresAt   *time.Time     `json:"expires_at,omitempty"`
+}
+
+type HistoryEvent struct {
+	EventID   int64          `json:"event_id"`
+	MemoryID  string         `json:"memory_id"`
+	TenantID  string         `json:"tenant_id"`
+	EventType EventType      `json:"event_type"`
+	Version   int64          `json:"version"`
+	Payload   map[string]any `json:"payload"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+type Task struct {
+	ID          string         `json:"task_id"`
+	QueueName   string         `json:"queue_name"`
+	Status      TaskStatus     `json:"status"`
+	Payload     map[string]any `json:"payload"`
+	RetryCount  int            `json:"retry_count"`
+	AvailableAt time.Time      `json:"available_at"`
+	CreatedAt   time.Time      `json:"created_at"`
+}
+
+type Edge struct {
+	MemoryID        string `json:"memory_id"`
+	RelatedMemoryID string `json:"related_memory_id"`
+	RelationType    string `json:"relation_type"`
+}
+
+type LexicalDoc struct {
+	MemoryID   string         `json:"memory_id"`
+	TenantID   string         `json:"tenant_id"`
+	MemoryType MemoryType     `json:"memory_type"`
+	Version    int64          `json:"version"`
+	Content    string         `json:"content"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+}
+
+type ScoredHit struct {
+	MemoryID string  `json:"memory_id"`
+	Score    float64 `json:"score"`
+	Source   string  `json:"source"`
+}
+
+type SearchResult struct {
+	Items          []RankedMemory `json:"items"`
+	DegradedStores []string       `json:"degraded_stores,omitempty"`
+	LatencyMs      int64          `json:"latency_ms"`
+}
+
+type RankedMemory struct {
+	Memory Memory  `json:"memory"`
+	Score  float64 `json:"score"`
+	Source string  `json:"source"`
+}

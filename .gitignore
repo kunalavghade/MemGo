@@ -1,0 +1,10 @@
+bin/
+dist/
+*.exe
+*.out
+coverage.txt
+.env
+.env.local
+.DS_Store
+llmcpp/models/
+*.gguf

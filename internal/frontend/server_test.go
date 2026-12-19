@@ -1,0 +1,157 @@
+package frontend_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/kunalavghade/MemGo/internal/frontend"
+	"github.com/kunalavghade/MemGo/internal/history"
+	"github.com/kunalavghade/MemGo/internal/matching"
+	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/internal/storage"
+	"github.com/kunalavghade/MemGo/internal/storage/memory"
+)
+
+type failingVectorStore struct{}
+
+func (failingVectorStore) Name() string                                         { return "broken-vector" }
+func (failingVectorStore) Capabilities() storage.Capabilities                   { return storage.Capabilities{} }
+func (failingVectorStore) EnsureIndex(context.Context, storage.IndexSpec) error { return nil }
+func (failingVectorStore) UpsertBatch(context.Context, storage.IndexSpec, []storage.VectorRecord) error {
+	return nil
+}
+func (failingVectorStore) DeleteBatch(context.Context, storage.IndexSpec, []string) error { return nil }
+func (failingVectorStore) Search(context.Context, storage.IndexSpec, storage.VectorQuery) ([]models.ScoredHit, error) {
+	return nil, errors.New("boom")
+}
+func (failingVectorStore) Close() error { return nil }
+
+type lexicalAdapter struct {
+	store *memory.Store
+}
+
+func (a lexicalAdapter) Name() string                       { return a.store.Name() }
+func (a lexicalAdapter) Capabilities() storage.Capabilities { return a.store.Capabilities() }
+func (a lexicalAdapter) UpsertBatch(ctx context.Context, tenantID string, docs []models.LexicalDoc) error {
+	return a.store.UpsertLexicalBatch(ctx, tenantID, docs)
+}
+func (a lexicalAdapter) DeleteBatch(ctx context.Context, tenantID string, ids []string) error {
+	return a.store.DeleteLexicalBatch(ctx, tenantID, ids)
+}
+func (a lexicalAdapter) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
+	return a.store.SearchLexical(ctx, tenantID, text, filter, limit)
+}
+func (a lexicalAdapter) Close() error { return nil }
+
+func TestFuseRRF(t *testing.T) {
+	sets := [][]models.ScoredHit{
+		{
+			{MemoryID: "a", Score: 0.9, Source: "vector"},
+			{MemoryID: "b", Score: 0.8, Source: "vector"},
+		},
+		{
+			{MemoryID: "b", Score: 0.9, Source: "lexical"},
+			{MemoryID: "c", Score: 0.7, Source: "lexical"},
+		},
+	}
+
+	got := frontend.FuseRRF(sets, 60, 2)
+	if len(got) != 2 {
+		t.Fatalf("got %d results want 2", len(got))
+	}
+	if got[0].MemoryID != "b" {
+		t.Fatalf("got top hit %q want b", got[0].MemoryID)
+	}
+}
+
+func TestServerCreateGetAndDegradedSearch(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Vector:   failingVectorStore{},
+		Lexical:  lexicalAdapter{store: store},
+		Graph:    store,
+		History:  history.NewService(store),
+		Matching: matching.NewService(store),
+	})
+	handler := srv.Handler()
+
+	createBody := `{"tenant_id":"t-1","memory_type":"preference","content":"User prefers Go concurrency"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(createBody))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("got status %d want 201 body=%s", rec.Code, rec.Body.String())
+	}
+
+	var created struct {
+		Memory  models.Memory `json:"memory"`
+		EventID int64         `json:"event_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal create response: %v", err)
+	}
+	if created.EventID != 1 {
+		t.Fatalf("got event_id %d want 1", created.EventID)
+	}
+
+	if err := store.UpsertLexicalBatch(context.Background(), "t-1", []models.LexicalDoc{{
+		MemoryID:   created.Memory.ID,
+		TenantID:   "t-1",
+		MemoryType: created.Memory.MemoryType,
+		Version:    1,
+		Content:    created.Memory.Content,
+	}}); err != nil {
+		t.Fatalf("upsert lexical failed: %v", err)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/memories/"+created.Memory.ID, nil)
+	getReq.Header.Set("X-Tenant-ID", "t-1")
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("got status %d want 200", getRec.Code)
+	}
+
+	searchBody := `{"tenant_id":"t-1","query":"Go","embedding":[0.1,0.2],"limit":5}`
+	searchReq := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(searchBody))
+	searchRec := httptest.NewRecorder()
+	handler.ServeHTTP(searchRec, searchReq)
+	if searchRec.Code != http.StatusOK {
+		t.Fatalf("got status %d want 200 body=%s", searchRec.Code, searchRec.Body.String())
+	}
+
+	var result models.SearchResult
+	if err := json.Unmarshal(searchRec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("unmarshal search response: %v", err)
+	}
+	if len(result.DegradedStores) != 1 || result.DegradedStores[0] != "broken-vector" {
+		t.Fatalf("got degraded_stores %v want [broken-vector]", result.DegradedStores)
+	}
+	if len(result.Items) != 1 || result.Items[0].Memory.ID != created.Memory.ID {
+		t.Fatalf("unexpected search items: %+v", result.Items)
+	}
+}
+
+func TestServerRejectsUnknownField(t *testing.T) {
+	store := memory.NewStore()
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		History:  history.NewService(store),
+		Matching: matching.NewService(store),
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories", bytes.NewBufferString(`{"tenant_id":"t-1","content":"ok","extra":true}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("got status %d want 400", rec.Code)
+	}
+}
