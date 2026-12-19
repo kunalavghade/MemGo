@@ -98,6 +98,11 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `QDRANT_QUANTIZATION` | empty | Set `int8` for scalar quantization |
 | `MILVUS_URL` | empty | Required when `VECTOR_STORE_PROVIDER=milvus` (`-tags milvus`) |
 | `MILVUS_TOKEN` | empty | Optional Bearer token |
+| `GRAPH_STORE_PROVIDER` | `postgres_links` (when DB set) | `postgres_links`, `neo4j` (`-tags neo4j`) |
+| `NEO4J_URL` | empty | Required when `GRAPH_STORE_PROVIDER=neo4j` |
+| `NEO4J_DATABASE` | `neo4j` | Neo4j database name |
+| `NEO4J_USER` | empty | Neo4j Basic Auth username |
+| `NEO4J_PASSWORD` | empty | Neo4j Basic Auth password |
 | `MEMGO_EMBEDDING_URL` | empty | Enables `llmcpp` embedder & extraction worker |
 | `MEMGO_EMBEDDING_MODEL` | empty | Required when `MEMGO_EMBEDDING_URL` is set |
 | `MEMGO_EMBEDDING_DIMENSIONS` | `0` | Expected vector dimension (strict check when `> 0`) |

@@ -33,6 +33,11 @@ type Config struct {
 	QdrantQuantization  string
 	MilvusURL           string
 	MilvusToken         string
+	GraphProvider       string
+	Neo4jURL            string
+	Neo4jDatabase       string
+	Neo4jUsername       string
+	Neo4jPassword       string
 	EmbeddingURL        string
 	EmbeddingModel      string
 	EmbeddingDimensions int
@@ -67,6 +72,11 @@ func LoadFromEnv() (Config, error) {
 		QdrantQuantization: os.Getenv("QDRANT_QUANTIZATION"),
 		MilvusURL:          os.Getenv("MILVUS_URL"),
 		MilvusToken:        os.Getenv("MILVUS_TOKEN"),
+		GraphProvider:      os.Getenv("GRAPH_STORE_PROVIDER"),
+		Neo4jURL:           os.Getenv("NEO4J_URL"),
+		Neo4jDatabase:      os.Getenv("NEO4J_DATABASE"),
+		Neo4jUsername:      os.Getenv("NEO4J_USER"),
+		Neo4jPassword:      os.Getenv("NEO4J_PASSWORD"),
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
@@ -214,6 +224,9 @@ func (c Config) Validate() error {
 	}
 	if c.VectorProvider == "milvus" && c.MilvusURL == "" {
 		errs = append(errs, errors.New("MILVUS_URL is required when VECTOR_STORE_PROVIDER=milvus"))
+	}
+	if c.GraphProvider == "neo4j" && c.Neo4jURL == "" {
+		errs = append(errs, errors.New("NEO4J_URL is required when GRAPH_STORE_PROVIDER=neo4j"))
 	}
 	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
 		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))

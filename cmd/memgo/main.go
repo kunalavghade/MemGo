@@ -396,11 +396,27 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		closeVector = func() { _ = opened.Close() }
 	}
 
+	graphStore := storage.GraphStore(pgStore.Graph())
+	graphProvider := "postgres_links"
+	closeGraph := func() {}
+	if cfg.GraphProvider != "" && cfg.GraphProvider != "postgres_links" {
+		opened, err := storage.DefaultRegistry().OpenGraph(startupCtx, cfg.GraphProvider, graphDriverConfig(cfg))
+		if err != nil {
+			closeLLM()
+			closeVector()
+			_ = pgStore.Close()
+			return runtimeDeps{}, fmt.Errorf("opening graph store %q (check build tags): %w", cfg.GraphProvider, err)
+		}
+		graphStore = opened
+		graphProvider = opened.Name()
+		closeGraph = func() { _ = opened.Close() }
+	}
+
 	return runtimeDeps{
 		metadata:    pgStore,
 		vector:      vectorStore,
 		lexical:     pgStore.Lexical(),
-		graph:       pgStore.Graph(),
+		graph:       graphStore,
 		events:      pgStore,
 		tasks:       pgStore,
 		checkpoints: pgStore,
@@ -416,12 +432,13 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 				Metric:         storage.MetricCosine,
 			},
 			Lexical:   storage.BackendConfig{Provider: "postgres_tsvector"},
-			Graph:     storage.BackendConfig{Provider: "postgres_links"},
+			Graph:     storage.BackendConfig{Provider: graphProvider},
 			Isolation: storage.IsolationSharedFilter,
 		},
 		closeFn: func() {
 			closeLLM()
 			closeVector()
+			closeGraph()
 			_ = pgStore.Close()
 		},
 	}, nil
@@ -446,6 +463,20 @@ func vectorDriverConfig(cfg config.Config) map[string]any {
 		return map[string]any{
 			"url":   cfg.MilvusURL,
 			"token": cfg.MilvusToken,
+		}
+	default:
+		return map[string]any{}
+	}
+}
+
+func graphDriverConfig(cfg config.Config) map[string]any {
+	switch cfg.GraphProvider {
+	case "neo4j":
+		return map[string]any{
+			"url":      cfg.Neo4jURL,
+			"database": cfg.Neo4jDatabase,
+			"username": cfg.Neo4jUsername,
+			"password": cfg.Neo4jPassword,
 		}
 	default:
 		return map[string]any{}
