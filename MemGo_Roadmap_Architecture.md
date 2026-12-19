@@ -112,20 +112,20 @@ Instead of forcing one global backend across every workload, named **storage pro
 ## 🚀 20-Phase Development Roadmap
 
 ### Phase 1: Core Engine & Single Binary Foundation
-- [ ] Build the single CLI entrypoint (`memgo start --role=all`).
-- [ ] Implement the **Frontend** API layer (Go Fiber / gRPC).
-- [ ] Implement the **History** service for appending memory events to Postgres.
-- [ ] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment.
+- [x] Build the single CLI entrypoint (`memgo start --role=all`).
+- [ ] Implement the **Frontend** API layer (HTTP done; gRPC pending).
+- [x] Implement the **History** service for appending memory events to Postgres.
+- [ ] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment (Dockerfile & Compose done; Helm pending).
 
 ### Phase 2: Temporal-Like Task Routing (Matching)
-- [ ] Build the **Matching** service logic over Postgres.
-- [ ] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
-- [ ] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
+- [x] Build the **Matching** service logic over Postgres.
+- [x] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
+- [x] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
 
 ### Phase 3: Parallel Memory Extraction (Workers)
-- [ ] Build the worker execution logic.
-- [ ] Frontend drops a task into Matching. Workers pick it up concurrently, chunk it, and run LLM extraction in parallel goroutines.
-- [ ] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
+- [x] Build the worker execution logic.
+- [x] Frontend drops a task into Matching. Workers pick it up concurrently and run LLM extraction (`llmcpp`).
+- [x] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
 
 ### Phase 4: Event-Sourced Conflict Resolution
 - [ ] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
@@ -135,22 +135,22 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Build pipeline: `New Memory → Vector Search → Concurrent Top-K LLM Comparison (errgroup) → Insert/Update`.
 
 ### Phase 6: Memory Ranking
-- [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback`.
+- [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback` (RRF + importance + confidence + recency done; frequency/feedback pending).
 - [ ] Redis/Dragonfly caching layer or in-memory LRU cache for instantly retrieving top-ranked memories.
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
-- [ ] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`), `LexicalStore`, and `GraphStore` Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
-- [ ] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
-- [ ] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill migration.
-- [ ] Use Go's `errgroup` in the Frontend service with per-store timeouts and `degraded_stores` partial responses to fetch from Relational, Vector, Lexical, and Graph stores simultaneously.
-- [ ] Build hybrid RRF fusion, cross-encoder reranking, and context building.
+- [x] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `ChromaDB` done; `Milvus`, `Pinecone`, `Weaviate` pending), `LexicalStore`, and `GraphStore` Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
+- [x] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
+- [x] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill support (`BackfillTenant`).
+- [x] Scatter-gather in the Frontend service with per-store timeouts and `degraded_stores` partial responses across Vector, Lexical, and Graph stores.
+- [ ] Build hybrid RRF fusion, cross-encoder reranking, and context building (RRF fusion done; cross-encoder reranking pending).
 
 ### Phase 8: Background Reflection (Cron Workers)
-- [ ] Built-in cron-like scheduling in the Worker service.
+- [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
 - [ ] Periodic tasks: Merge duplicates, compress memories, generate summaries, and promote short-term to long-term memory.
 
 ### Phase 9: Forgetting Policies
-- [ ] Background garbage collection sweeps for TTLs.
+- [x] Background garbage collection sweeps for TTLs (`Reflector.SweepExpired`).
 - [ ] Implement explicit "forget", storage quotas, and access frequency decay.
 
 ### Phase 10: Knowledge Graph Generation
@@ -163,7 +163,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Enforce strict RBAC for Personal, Project, Team, Organization, Agent, and Session levels.
 
 ### Phase 13: SDKs
-- [ ] Go SDK (Primary)
+- [x] Go SDK (Primary, `pkg/sdk/`)
 - [ ] Python, TypeScript, Java, and Rust SDKs connecting via gRPC/REST.
 
 ### Phase 14 & 15: Providers & Integrations
@@ -178,7 +178,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 18: Observability
 - [ ] Native OpenTelemetry instrumentation in all Go services.
-- [ ] Prometheus metrics, Grafana dashboards, and Jaeger distributed tracing.
+- [ ] Prometheus metrics, Grafana dashboards, and Jaeger distributed tracing (`GET /metrics` done; Grafana/Jaeger pending).
 
 ### Phase 19: Security
 - [ ] Mutual TLS (mTLS) between MemGo components.

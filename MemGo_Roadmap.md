@@ -68,20 +68,20 @@ MemGo splits routing, state, and execution into distinct containerized services 
 ## 🚀 Development Roadmap
 
 ### Phase 1: Core Engine & Single Binary Foundation
-- [ ] Build the single CLI entrypoint (`memgo start --role=all`).
-- [ ] Implement the **Frontend** API layer (Go Fiber / gRPC).
-- [ ] Implement the **History** service for appending memory events to Postgres.
-- [ ] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment.
+- [x] Build the single CLI entrypoint (`memgo start --role=all`).
+- [ ] Implement the **Frontend** API layer (HTTP done; gRPC pending).
+- [x] Implement the **History** service for appending memory events to Postgres.
+- [ ] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment (Dockerfile & Compose done; Helm pending).
 
 ### Phase 2: Temporal-Like Task Routing (Matching)
-- [ ] Build the **Matching** service logic over Postgres.
-- [ ] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
-- [ ] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
+- [x] Build the **Matching** service logic over Postgres.
+- [x] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
+- [x] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
 
 ### Phase 3: Parallel Memory Extraction (Workers)
-- [ ] Build the worker execution logic.
-- [ ] Frontend drops a task into Matching. Workers pick it up concurrently, chunk it, and run LLM extraction in parallel goroutines.
-- [ ] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
+- [x] Build the worker execution logic.
+- [x] Frontend drops a task into Matching. Workers pick it up concurrently and run LLM extraction (`llmcpp`).
+- [x] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
 
 ### Phase 4: Event-Sourced Conflict Resolution
 - [ ] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
@@ -92,16 +92,16 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [ ] Classify memories: Profile, Preferences, Skills, Semantic, and Episodic.
 
 ### Phase 6: Pluggable Storage & Scatter-Gather Retrieval
-- [ ] Build `VectorStore` and `GraphStore` Go interfaces.
-- [ ] Use Go's `errgroup` in the Frontend service to fetch from Relational, Vector, and Graph stores simultaneously.
-- [ ] Merge, rerank, and return context to the agent in milliseconds.
+- [x] Build `VectorStore`, `LexicalStore`, `MetadataStore`, and `GraphStore` Go interfaces with driver registry and profile pool.
+- [x] Scatter-gather in the Frontend service across Vector, Lexical, and Graph stores simultaneously with `degraded_stores` fallback.
+- [ ] Merge, rerank, and return context to the agent in milliseconds (RRF + weighted signals done; cross-encoder reranking pending).
 
 ### Phase 7: Background Reflection & Garbage Collection
-- [ ] Built-in cron-like scheduling in the Worker service.
-- [ ] Run deduplication, compression, and TTL forgetting sweeps automatically without external cron tools.
+- [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
+- [ ] Run deduplication, compression, and TTL forgetting sweeps automatically without external cron tools (TTL forgetting sweeps done; dedup/compression pending).
 
 ### Phase 8: SDKs
-- [ ] **Go SDK** (Native).
+- [x] **Go SDK** (Native, `pkg/sdk/`).
 - [ ] Python, TypeScript, and Rust SDKs connecting via gRPC/REST.
 
 ### Phase 9: Providers & Integrations
