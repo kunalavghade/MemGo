@@ -8,7 +8,7 @@
 
 Built in Go, MemGo utilizes an **event-driven, long-polling architecture inspired by Temporal.io**. It completely removes the need for external message brokers like Kafka or Redis. MemGo implements its own task-routing, state management, and worker polling directly over PostgreSQL. 
 
-While MemGo functions completely **out-of-the-box using only PostgreSQL**, its storage engine features a highly extensible, pluggable interface architecture. Users can seamlessly connect external, high-performance **Vector Databases** (like Qdrant or Milvus) and **Graph Databases** (like Neo4j) depending on their scale requirements.
+While MemGo functions completely **out-of-the-box using only PostgreSQL**, its storage engine features a highly extensible, pluggable interface architecture. Users can seamlessly connect external, high-performance **Vector Databases** (like Qdrant, Milvus, or ChromaDB) and **Graph Databases** (like Neo4j) depending on their scale requirements.
 
 ---
 
@@ -53,6 +53,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
                                │  Qdrant  │        │ PostgreSQL │      │   Neo4j   │
                                │  Milvus  │        │ (pgvector) │      │  FalkorDB │
                                │ Pinecone │        └────────────┘      └───────────┘
+                               │ ChromaDB │
                                └──────────┘
 ```
 
@@ -104,8 +105,8 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [ ] Python, TypeScript, and Rust SDKs connecting via gRPC/REST.
 
 ### Phase 9: Providers & Integrations
-- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, Llama, Qwen.
-- [ ] **Vector DBs:** pgvector (Native), Qdrant, Milvus, Pinecone, Weaviate (Pluggable).
+- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.
+- [ ] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
 - [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j, Apache AGE (Pluggable).
 - [ ] **Frameworks:** LangChain, CrewAI, AutoGen, Mastra.
 
@@ -177,8 +178,11 @@ services:
       - DATABASE_URL=postgres://user:pass@postgres-db:5432/memgo
       
       # Optional: Plug an external Vector DB (Disables local pgvector)
+      # Supported: pgvector | qdrant | milvus | chromadb | pinecone | weaviate
       - VECTOR_STORE_PROVIDER=qdrant
       - QDRANT_URL=http://qdrant:6333
+      # - VECTOR_STORE_PROVIDER=chromadb
+      # - CHROMADB_URL=http://chromadb:8000
       
       # Optional: Plug an external Graph DB (Disables local postgres table mapping)
       - GRAPH_STORE_PROVIDER=neo4j
@@ -203,13 +207,15 @@ docker run memgo:latest server start --role=worker --replicas=10
 memgo/
 ├── cmd/
 │   └── memgo/            # Single CLI entrypoint (start frontend/worker/all)
+├── doc/                  # Architecture, API, and design documentation
 ├── internal/             
 │   ├── frontend/         # API, Routing, Auth logic
 │   ├── history/          # Event sourcing, DB appending
 │   ├── matching/         # Task queue management & long-polling
 │   ├── worker/           # Task execution, LLM extraction, Reflection
-│   ├── storage/          # Pluggable Store (pgvector, qdrant, neo4j)
+│   ├── storage/          # Pluggable Store (pgvector, qdrant, milvus, chromadb, neo4j)
 │   └── models/           # Domain structs
+├── llmcpp/               # Local LLM & embedding runtime (llama.cpp) for local runs
 ├── pkg/                  
 │   └── sdk/              # MemGo Go SDK
 ├── deployments/

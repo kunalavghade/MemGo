@@ -8,7 +8,7 @@
 
 Built natively in Go, MemGo utilizes an **event-driven, long-polling architecture inspired by Temporal.io**. It completely removes the need for external message brokers like Kafka, Redis, or RabbitMQ by implementing its own task-routing, state management, and worker polling directly over PostgreSQL.
 
-While MemGo functions completely **out-of-the-box using only PostgreSQL**, its storage engine features a highly extensible, pluggable interface architecture. Users can seamlessly connect external, high-performance **Vector Databases** (like Qdrant or Milvus) and **Graph Databases** (like Neo4j) depending on their scale requirements.
+While MemGo functions completely **out-of-the-box using only PostgreSQL**, its storage engine features a highly extensible, pluggable interface architecture. Users can seamlessly connect external, high-performance **Vector Databases** (like Qdrant, Milvus, or ChromaDB) and **Graph Databases** (like Neo4j) depending on their scale requirements.
 
 ---
 
@@ -53,6 +53,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
                                │  Qdrant  │        │ PostgreSQL │      │   Neo4j   │
                                │  Milvus  │        │ (pgvector) │      │  FalkorDB │
                                │ Pinecone │        └────────────┘      └───────────┘
+                               │ ChromaDB │
                                └──────────┘
 ```
 
@@ -91,7 +92,7 @@ MemGo abstracts storage through clean Go interfaces (`interfaces.go`). If you do
 ### 1. Vector Database Interface (`VectorStore`)
 Handles high-dimensional embeddings. When an external provider is enabled, writes are mirrored to both the relational source of truth and the Vector DB. Retrieval requests query the external Vector DB directly.
 *   **Default:** `PostgreSQL + pgvector`
-*   **Pluggable Options:** `Qdrant`, `Milvus`, `Pinecone`, `Weaviate`
+*   **Pluggable Options:** `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`
 
 ### 2. Graph Database Interface (`GraphStore`)
 Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`). Useful for Knowledge Graphs and Memory Scopes.
@@ -130,7 +131,7 @@ Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`)
 - [ ] Redis/Dragonfly caching layer or in-memory LRU cache for instantly retrieving top-ranked memories.
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
-- [ ] Build `VectorStore` and `GraphStore` Go interfaces.
+- [ ] Build `VectorStore` (`pgvector`, `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`) and `GraphStore` Go interfaces with a driver registry so unused backends stay out of the hot path/binary.
 - [ ] Use Go's `errgroup` in the Frontend service to fetch from Relational, Vector, and Graph stores simultaneously.
 - [ ] Build cross-encoder reranking and context building.
 
@@ -156,7 +157,7 @@ Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`)
 - [ ] Python, TypeScript, Java, and Rust SDKs connecting via gRPC/REST.
 
 ### Phase 14 & 15: Providers & Integrations
-- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, Llama, Qwen.
+- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.
 - [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, CrewAI, AutoGen, Haystack, Mastra.
 
 ### Phase 16: High-Throughput APIs
@@ -293,8 +294,11 @@ services:
       - DATABASE_URL=postgres://user:pass@postgres-db:5432/memgo
       
       # Optional: Plug an external Vector DB (Disables local pgvector)
+      # Supported: pgvector | qdrant | milvus | chromadb | pinecone | weaviate
       - VECTOR_STORE_PROVIDER=qdrant
       - QDRANT_URL=http://qdrant:6333
+      # - VECTOR_STORE_PROVIDER=chromadb
+      # - CHROMADB_URL=http://chromadb:8000
       
       # Optional: Plug an external Graph DB (Disables local postgres table mapping)
       - GRAPH_STORE_PROVIDER=neo4j
@@ -319,13 +323,15 @@ docker run memgo:latest server start --role=worker --replicas=10
 memgo/
 ├── cmd/
 │   └── memgo/            # Single CLI entrypoint (start frontend/worker/all)
+├── doc/                  # Architecture, API, and design documentation
 ├── internal/             
 │   ├── frontend/         # API, Routing, Auth logic, Scatter-Gather Engine
 │   ├── history/          # Event sourcing, DB appending, Versioning
 │   ├── matching/         # Task queue management & long-polling channels
 │   ├── worker/           # Task execution, LLM extraction, Reflection Crons
-│   ├── storage/          # Pluggable Driver Interface (pgvector, qdrant, neo4j)
+│   ├── storage/          # Pluggable Driver Interface (pgvector, qdrant, milvus, chromadb, neo4j)
 │   └── models/           # Domain structs & DB mappings
+├── llmcpp/               # Local LLM & embedding runtime (llama.cpp) for local runs
 ├── pkg/                  
 │   └── sdk/              # MemGo Go SDK
 ├── deployments/
@@ -345,7 +351,7 @@ memgo/
 | **API Framework** | gRPC / Go Fiber (REST) |
 | **Workers/Queues** | Native Internal Engine via PostgreSQL `SKIP LOCKED` and Go Channels |
 | **Primary State DB** | PostgreSQL |
-| **Vector DB (Pluggable)** | pgvector (Default) / Qdrant / Milvus / Pinecone |
+| **Vector DB (Pluggable)** | pgvector (Default) / Qdrant / Milvus / ChromaDB / Pinecone |
 | **Graph DB (Pluggable)** | Postgres Table Emulation (Default) / Neo4j / FalkorDB |
 | **Cache Layer** | Internal Go LRU Cache / Redis / DragonflyDB |
 | **Observability** | OpenTelemetry + Prometheus + Grafana |
@@ -402,7 +408,7 @@ Before starting, you should have a firm grasp of basic Go syntax (pointers, stru
     *   Learn how to install and configure `pgvector`.
     *   **Vector Indexing:** Study the differences between Exact Nearest Neighbor (KNN) and Approximate Nearest Neighbor (ANN). Master setting up **HNSW** and **IVFFlat** indexes in Postgres.
 *   **Pluggable Interfaces in Go:**
-    *   Learn how to use Go `interface{}` to abstract storage layers. Build a `VectorStore` interface so you can swap `pgvector` for external engines like **Qdrant** or **Milvus** via environment variables.
+    *   Learn how to use Go `interface{}` to abstract storage layers. Build a `VectorStore` interface so you can swap `pgvector` for external engines like **Qdrant**, **Milvus**, or **ChromaDB** via environment variables.
 *   **Knowledge Graphs:**
     *   Learn the basics of Graph structures (Nodes, Edges, Properties).
     *   Learn how to emulate graph traversals in SQL (recursive CTEs) or use an external graph engine like **Neo4j** (learning Cypher query language).
