@@ -40,6 +40,7 @@ type Config struct {
 	Neo4jPassword       string
 	EmbeddingURL        string
 	EmbeddingModel      string
+	ChatModel           string
 	EmbeddingDimensions int
 	EmbeddingAPIKey     string
 	RerankURL           string
@@ -83,6 +84,7 @@ func LoadFromEnv() (Config, error) {
 		Neo4jPassword:      os.Getenv("NEO4J_PASSWORD"),
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
+		ChatModel:          os.Getenv("MEMGO_CHAT_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
 		RerankURL:          os.Getenv("MEMGO_RERANK_URL"),
 		RerankModel:        os.Getenv("MEMGO_RERANK_MODEL"),

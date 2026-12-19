@@ -336,6 +336,7 @@ func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, fun
 	client, err := llmcpp.New(llmcpp.Config{
 		BaseURL:    cfg.EmbeddingURL,
 		Model:      cfg.EmbeddingModel,
+		ChatModel:  cfg.ChatModel,
 		Dimensions: cfg.EmbeddingDimensions,
 		APIKey:     cfg.EmbeddingAPIKey,
 		Timeout:    cfg.RequestTimeout,

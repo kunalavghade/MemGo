@@ -133,11 +133,17 @@ func TestEmbedBatchRejectsDimensionMismatch(t *testing.T) {
 }
 
 func TestCompleteReturnsAssistantContent(t *testing.T) {
+	var gotModel string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
 			http.NotFound(w, r)
 			return
 		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel = body.Model
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{
@@ -147,9 +153,10 @@ func TestCompleteReturnsAssistantContent(t *testing.T) {
 	})
 
 	client, err := New(Config{
-		BaseURL: "http://llama.local:8081",
-		Model:   "qwen2.5-3b",
-		Client:  newTestClient(handler),
+		BaseURL:   "http://llama.local:8081",
+		Model:     "nomic-embed-text",
+		ChatModel: "qwen2.5-3b",
+		Client:    newTestClient(handler),
 	})
 	if err != nil {
 		t.Fatalf("new client: %v", err)
@@ -158,6 +165,9 @@ func TestCompleteReturnsAssistantContent(t *testing.T) {
 	got, err := client.Complete(context.Background(), []ChatMessage{{Role: "user", Content: "extract"}})
 	if err != nil {
 		t.Fatalf("complete: %v", err)
+	}
+	if gotModel != "qwen2.5-3b" {
+		t.Fatalf("got chat model %q want qwen2.5-3b", gotModel)
 	}
 	if got != `{"facts":["prefers Go"]}` {
 		t.Fatalf("got %q", got)

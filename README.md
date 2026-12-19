@@ -81,6 +81,7 @@ memgo/
 ## Documentation
 
 - [API & Configuration Reference](doc/api.md)
+- [Testing Guide](doc/testing.md)
 - [Pluggable Storage Architecture](doc/storage-architecture.md)
 - [Architecture Roadmap](MemGo_Roadmap_Architecture.md)
 - [Roadmap](MemGo_Roadmap.md)

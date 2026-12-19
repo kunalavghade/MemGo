@@ -24,6 +24,7 @@ const (
 type Config struct {
 	BaseURL    string
 	Model      string
+	ChatModel  string
 	Dimensions int
 	APIKey     string
 	BatchSize  int
@@ -34,6 +35,7 @@ type Config struct {
 type Client struct {
 	baseURL    string
 	model      string
+	chatModel  string
 	dimensions int
 	apiKey     string
 	batchSize  int
@@ -82,9 +84,15 @@ func New(cfg Config) (*Client, error) {
 		}
 	}
 
+	chatModel := strings.TrimSpace(cfg.ChatModel)
+	if chatModel == "" {
+		chatModel = model
+	}
+
 	return &Client{
 		baseURL:    baseURL,
 		model:      model,
+		chatModel:  chatModel,
 		dimensions: cfg.Dimensions,
 		apiKey:     strings.TrimSpace(cfg.APIKey),
 		batchSize:  batchSize,
@@ -163,7 +171,7 @@ func (c *Client) Complete(ctx context.Context, messages []ChatMessage) (string, 
 		return "", fmt.Errorf("at least one message is required: %w", models.ErrInvalidInput)
 	}
 	payload := map[string]any{
-		"model":       c.model,
+		"model":       c.chatModel,
 		"messages":    messages,
 		"temperature": defaultTemperature,
 	}
