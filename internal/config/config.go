@@ -18,24 +18,28 @@ const (
 )
 
 type Config struct {
-	Role              Role
-	HTTPAddr          string
-	GRPCAddr          string
-	DatabaseURL       string
-	VectorProvider    string
-	ChromaDBURL       string
-	ChromaDBTenant    string
-	ChromaDBDatabase  string
-	ChromaDBAPIKey    string
-	DefaultProfile    string
-	RequestTimeout    time.Duration
-	StoreTimeout      time.Duration
-	ShutdownTimeout   time.Duration
-	PollTimeout       time.Duration
-	WorkerConcurrency int
-	MaxBatchSize      int
-	MaxRetries        int
-	MaxBodyBytes      int64
+	Role                Role
+	HTTPAddr            string
+	GRPCAddr            string
+	DatabaseURL         string
+	VectorProvider      string
+	ChromaDBURL         string
+	ChromaDBTenant      string
+	ChromaDBDatabase    string
+	ChromaDBAPIKey      string
+	EmbeddingURL        string
+	EmbeddingModel      string
+	EmbeddingDimensions int
+	EmbeddingAPIKey     string
+	DefaultProfile      string
+	RequestTimeout      time.Duration
+	StoreTimeout        time.Duration
+	ShutdownTimeout     time.Duration
+	PollTimeout         time.Duration
+	WorkerConcurrency   int
+	MaxBatchSize        int
+	MaxRetries          int
+	MaxBodyBytes        int64
 }
 
 func LoadFromEnv() (Config, error) {
@@ -49,6 +53,9 @@ func LoadFromEnv() (Config, error) {
 		ChromaDBTenant:   os.Getenv("CHROMADB_TENANT"),
 		ChromaDBDatabase: os.Getenv("CHROMADB_DATABASE"),
 		ChromaDBAPIKey:   os.Getenv("CHROMADB_API_KEY"),
+		EmbeddingURL:     os.Getenv("MEMGO_EMBEDDING_URL"),
+		EmbeddingModel:   os.Getenv("MEMGO_EMBEDDING_MODEL"),
+		EmbeddingAPIKey:  os.Getenv("MEMGO_EMBEDDING_API_KEY"),
 		DefaultProfile:   os.Getenv("MEMGO_DEFAULT_PROFILE"),
 	}
 
@@ -77,6 +84,11 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.WorkerConcurrency = v
+	}
+	if v, ok, err := readIntEnv("MEMGO_EMBEDDING_DIMENSIONS"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.EmbeddingDimensions = v
 	}
 	if v, ok, err := readIntEnv("MEMGO_MAX_BATCH_SIZE"); err != nil {
 		errs = append(errs, err)
@@ -170,6 +182,12 @@ func (c Config) Validate() error {
 	}
 	if c.VectorProvider == "chromadb" && c.ChromaDBURL == "" {
 		errs = append(errs, errors.New("CHROMADB_URL is required when VECTOR_STORE_PROVIDER=chromadb"))
+	}
+	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
+		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))
+	}
+	if c.EmbeddingDimensions < 0 {
+		errs = append(errs, errors.New("MEMGO_EMBEDDING_DIMENSIONS must not be negative"))
 	}
 	if c.MaxBodyBytes < 1 {
 		errs = append(errs, errors.New("max body bytes must be at least 1"))

@@ -22,6 +22,7 @@ import (
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 	"github.com/kunalavghade/MemGo/internal/storage/postgres"
 	"github.com/kunalavghade/MemGo/internal/worker"
+	"github.com/kunalavghade/MemGo/llmcpp"
 )
 
 type runtimeDeps struct {
@@ -32,6 +33,7 @@ type runtimeDeps struct {
 	events      history.EventRepository
 	tasks       matching.TaskRepository
 	checkpoints worker.CheckpointStore
+	embedder    worker.Embedder
 	profile     storage.Profile
 	closeFn     func()
 }
@@ -99,6 +101,7 @@ func run(args []string, logger *slog.Logger) error {
 			Vector:      deps.vector,
 			Lexical:     deps.lexical,
 			Graph:       deps.graph,
+			Embedder:    deps.embedder,
 			Checkpoints: deps.checkpoints,
 			Router:      router,
 		})
@@ -164,7 +167,29 @@ func run(args []string, logger *slog.Logger) error {
 	}
 }
 
+func initEmbedder(cfg config.Config) (worker.Embedder, func(), error) {
+	if cfg.EmbeddingURL == "" {
+		return nil, func() {}, nil
+	}
+	client, err := llmcpp.New(llmcpp.Config{
+		BaseURL:    cfg.EmbeddingURL,
+		Model:      cfg.EmbeddingModel,
+		Dimensions: cfg.EmbeddingDimensions,
+		APIKey:     cfg.EmbeddingAPIKey,
+		Timeout:    cfg.RequestTimeout,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("initializing llmcpp embedder: %w", err)
+	}
+	return client, func() { _ = client.Close() }, nil
+}
+
 func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (runtimeDeps, error) {
+	embedder, closeEmbedder, err := initEmbedder(cfg)
+	if err != nil {
+		return runtimeDeps{}, err
+	}
+
 	if cfg.DatabaseURL == "" {
 		logger.Warn("DATABASE_URL not set, running with ephemeral in-memory store")
 		memStore := memory.NewStore()
@@ -176,14 +201,20 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			events:      memStore,
 			tasks:       memStore,
 			checkpoints: memStore,
+			embedder:    embedder,
 			profile: storage.Profile{
-				Name:      cfg.DefaultProfile,
-				Vector:    storage.BackendConfig{Provider: "in-memory", Metric: storage.MetricCosine},
+				Name: cfg.DefaultProfile,
+				Vector: storage.BackendConfig{
+					Provider:       "in-memory",
+					EmbeddingModel: cfg.EmbeddingModel,
+					Dimensions:     cfg.EmbeddingDimensions,
+					Metric:         storage.MetricCosine,
+				},
 				Lexical:   storage.BackendConfig{Provider: "in-memory"},
 				Graph:     storage.BackendConfig{Provider: "in-memory"},
 				Isolation: storage.IsolationSharedFilter,
 			},
-			closeFn: func() {},
+			closeFn: closeEmbedder,
 		}, nil
 	}
 
@@ -192,9 +223,11 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 
 	pgStore, err := postgres.Open(startupCtx, cfg.DatabaseURL)
 	if err != nil {
+		closeEmbedder()
 		return runtimeDeps{}, fmt.Errorf("connecting to postgres: %w", err)
 	}
 	if err := pgStore.Migrate(startupCtx); err != nil {
+		closeEmbedder()
 		_ = pgStore.Close()
 		return runtimeDeps{}, fmt.Errorf("running database migrations: %w", err)
 	}
@@ -211,6 +244,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			"api_key":  cfg.ChromaDBAPIKey,
 		})
 		if err != nil {
+			closeEmbedder()
 			_ = pgStore.Close()
 			return runtimeDeps{}, fmt.Errorf("opening vector store %q (check build tags): %w", cfg.VectorProvider, err)
 		}
@@ -227,14 +261,21 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		events:      pgStore,
 		tasks:       pgStore,
 		checkpoints: pgStore,
+		embedder:    embedder,
 		profile: storage.Profile{
-			Name:      cfg.DefaultProfile,
-			Vector:    storage.BackendConfig{Provider: vectorProvider, Metric: storage.MetricCosine},
+			Name: cfg.DefaultProfile,
+			Vector: storage.BackendConfig{
+				Provider:       vectorProvider,
+				EmbeddingModel: cfg.EmbeddingModel,
+				Dimensions:     cfg.EmbeddingDimensions,
+				Metric:         storage.MetricCosine,
+			},
 			Lexical:   storage.BackendConfig{Provider: "postgres_tsvector"},
 			Graph:     storage.BackendConfig{Provider: "postgres_links"},
 			Isolation: storage.IsolationSharedFilter,
 		},
 		closeFn: func() {
+			closeEmbedder()
 			closeVector()
 			_ = pgStore.Close()
 		},
