@@ -34,6 +34,7 @@ type Config struct {
 	EmbeddingModel      string
 	EmbeddingDimensions int
 	EmbeddingAPIKey     string
+	StorageConfigPath   string
 	DefaultProfile      string
 	RequestTimeout      time.Duration
 	StoreTimeout        time.Duration
@@ -62,6 +63,7 @@ func LoadFromEnv() (Config, error) {
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
+		StorageConfigPath:  os.Getenv("MEMGO_STORAGE_CONFIG"),
 		DefaultProfile:     os.Getenv("MEMGO_DEFAULT_PROFILE"),
 	}
 

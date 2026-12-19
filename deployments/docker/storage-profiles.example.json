@@ -1,0 +1,67 @@
+{
+  "default_profile": "local-default",
+  "storage_profiles": [
+    {
+      "name": "local-default",
+      "vector": {
+        "provider": "pgvector",
+        "embedding_model": "bge-small-en-v1.5",
+        "dimensions": 384,
+        "metric": "cosine"
+      },
+      "lexical": {
+        "provider": "postgres_tsvector"
+      },
+      "graph": {
+        "provider": "postgres_links"
+      },
+      "isolation": "shared_filter"
+    },
+    {
+      "name": "dev-chroma",
+      "vector": {
+        "provider": "chromadb",
+        "url": "http://chromadb:8000",
+        "embedding_model": "nomic-embed-text",
+        "dimensions": 768,
+        "metric": "cosine"
+      },
+      "lexical": {
+        "provider": "postgres_tsvector"
+      },
+      "graph": {
+        "provider": "postgres_links"
+      },
+      "isolation": "collection_per_tenant"
+    },
+    {
+      "name": "high-throughput",
+      "vector": {
+        "provider": "qdrant",
+        "url": "http://qdrant:6333",
+        "embedding_model": "text-embedding-3-small",
+        "dimensions": 1536,
+        "metric": "cosine",
+        "options": {
+          "quantization": "int8",
+          "ef_search": 64
+        }
+      },
+      "lexical": {
+        "provider": "postgres_tsvector"
+      },
+      "graph": {
+        "provider": "postgres_links"
+      },
+      "isolation": "collection_per_tenant"
+    }
+  ],
+  "routing_rules": [
+    {
+      "match": {
+        "memory_type": "episodic"
+      },
+      "profile": "local-default"
+    }
+  ]
+}

@@ -82,9 +82,19 @@ func run(args []string, logger *slog.Logger) error {
 	historySvc := history.NewService(deps.events)
 	matchingSvc := matching.NewService(deps.tasks)
 
-	router, err := storage.NewRouter(cfg.DefaultProfile, []storage.Profile{deps.profile}, nil)
-	if err != nil {
-		return fmt.Errorf("initializing storage router: %w", err)
+	var router *storage.Router
+	if cfg.StorageConfigPath != "" {
+		loaded, profiles, err := storage.LoadRouterFromFile(cfg.StorageConfigPath)
+		if err != nil {
+			return fmt.Errorf("loading storage config: %w", err)
+		}
+		router = loaded
+		logger.Info("loaded storage router config", "path", cfg.StorageConfigPath, "profiles", len(profiles))
+	} else {
+		router, err = storage.NewRouter(cfg.DefaultProfile, []storage.Profile{deps.profile}, nil)
+		if err != nil {
+			return fmt.Errorf("initializing storage router: %w", err)
+		}
 	}
 
 	var wg sync.WaitGroup
