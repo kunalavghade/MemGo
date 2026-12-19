@@ -85,19 +85,27 @@ Workers handle compute-heavy operations like LLM extraction, generating vector a
 
 ---
 
-## 🗄️ Pluggable Storage Layer (Drivers Interface)
+## 🗄️ Pluggable Storage Layer (Drivers & Profiles)
 
-MemGo abstracts storage through clean Go interfaces (`interfaces.go`). If you don't configure external engines, MemGo defaults to using **PostgreSQL** for relational state, **pgvector** for semantic search, and structured JSONB tables for lightweight entity tracking.
+MemGo treats PostgreSQL (`memories` + `history_events`) as the single canonical source of truth and projects indexes asynchronously via workers—eliminating inline dual-write inconsistencies. Storage is split into four narrow Go interfaces (`MetadataStore`, `VectorStore`, `LexicalStore`, and `GraphStore`) registered through a build-tag-gated driver registry. See [doc/storage-architecture.md](doc/storage-architecture.md) for the full design, Go interfaces, capability negotiation, and zero-downtime migration flow.
 
 ### 1. Vector Database Interface (`VectorStore`)
-Handles high-dimensional embeddings. When an external provider is enabled, writes are mirrored to both the relational source of truth and the Vector DB. Retrieval requests query the external Vector DB directly.
-*   **Default:** `PostgreSQL + pgvector`
+Handles high-dimensional embeddings and ANN search with batch-first writes (`UpsertBatch`, `DeleteBatch`) and `Capabilities()` negotiation (hybrid search, native filtering, quantization, batch limits, isolation modes). Embeddings are versioned by `(model_id, dimensions, metric)` so cloud APIs and local `llmcpp/` models can coexist cleanly.
+*   **Default:** `PostgreSQL + pgvector` (`memory_embeddings` table)
 *   **Pluggable Options:** `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`
 
-### 2. Graph Database Interface (`GraphStore`)
+### 2. Lexical Search Interface (`LexicalStore`)
+Handles BM25 / exact-match retrieval for IDs, names, and error codes. When a `VectorStore` lacks native hybrid search, the Frontend scatters to both stores and merges with Reciprocal Rank Fusion (RRF).
+*   **Default:** PostgreSQL `tsvector`
+*   **Pluggable Options:** Native sparse/hybrid (`Qdrant`, `Milvus`, `Weaviate`), `OpenSearch`, `Meilisearch`
+
+### 3. Graph Database Interface (`GraphStore`)
 Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`). Useful for Knowledge Graphs and Memory Scopes.
 *   **Default:** Emulated via PostgreSQL tabular relationships (`memory_links`).
 *   **Pluggable Options:** `Neo4j`, `FalkorDB`, `Apache AGE`
+
+### 4. Named Storage Profiles & Routing
+Instead of forcing one global backend across every workload, named **storage profiles** route by `(tenant_id, memory_type)` (for example, `local-default` on `pgvector`, `dev-chroma` on `ChromaDB`, `high-throughput` on quantized `Qdrant`, or `high-recall` on `Milvus` + `Neo4j`). Switching a tenant between profiles runs as an event-replay backfill with shadow-read verification and atomic cutover.
 
 ---
 
@@ -131,9 +139,11 @@ Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`)
 - [ ] Redis/Dragonfly caching layer or in-memory LRU cache for instantly retrieving top-ranked memories.
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
-- [ ] Build `VectorStore` (`pgvector`, `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`) and `GraphStore` Go interfaces with a driver registry so unused backends stay out of the hot path/binary.
-- [ ] Use Go's `errgroup` in the Frontend service to fetch from Relational, Vector, and Graph stores simultaneously.
-- [ ] Build cross-encoder reranking and context building.
+- [ ] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`), `LexicalStore`, and `GraphStore` Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
+- [ ] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
+- [ ] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill migration.
+- [ ] Use Go's `errgroup` in the Frontend service with per-store timeouts and `degraded_stores` partial responses to fetch from Relational, Vector, Lexical, and Graph stores simultaneously.
+- [ ] Build hybrid RRF fusion, cross-encoder reranking, and context building.
 
 ### Phase 8: Background Reflection (Cron Workers)
 - [ ] Built-in cron-like scheduling in the Worker service.
@@ -185,57 +195,92 @@ Tracks semantic structures and dependencies (e.g., `User(A) -> LivesIn -> Pune`)
 To support the Temporal-like architecture, the default schema includes state, events, and task queues natively.
 
 ```sql
--- Final Computed State (The "Read" Layer)
+-- Final Computed State (Canonical Source of Truth; no hardcoded vector column)
 CREATE TABLE memories (
     id UUID PRIMARY KEY,
-    tenant_id UUID,
+    tenant_id UUID NOT NULL,
     agent_id UUID,
     namespace TEXT,
-    memory_type TEXT,
-    content TEXT,
-    embedding VECTOR(1536), -- pgvector extension
+    memory_type TEXT NOT NULL,
+    content TEXT NOT NULL,
     importance FLOAT,
     confidence FLOAT,
     metadata JSONB,
-    created_at TIMESTAMP,
-    updated_at TIMESTAMP,
-    expires_at TIMESTAMP
+    version BIGINT NOT NULL DEFAULT 1,
+    last_event_id BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ
+);
+
+-- Optional Local Embeddings (pgvector backend only; versioned per model)
+CREATE TABLE memory_embeddings (
+    memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    model_id TEXT NOT NULL,
+    dimensions INT NOT NULL,
+    metric TEXT NOT NULL,
+    embedding VECTOR,
+    version BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (memory_id, model_id)
 );
 
 -- The Append-Only Ledger (The "Write" Layer for History Service)
 CREATE TABLE history_events (
     event_id BIGSERIAL PRIMARY KEY,
-    memory_id UUID,
-    event_type TEXT, -- e.g., 'ExtractionStarted', 'MemoryUpdated'
-    payload JSONB,
-    timestamp TIMESTAMP
+    memory_id UUID NOT NULL,
+    tenant_id UUID NOT NULL,
+    event_type TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Task Queues (For the Matching Service)
 CREATE TABLE task_queues (
     task_id UUID PRIMARY KEY,
-    queue_name TEXT, -- e.g., 'extraction_queue', 'reflection_queue'
-    status TEXT,     -- 'PENDING', 'RUNNING'
-    payload JSONB,
-    retry_count INT DEFAULT 0
+    queue_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    retry_count INT NOT NULL DEFAULT 0,
+    available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Memory Tracking Versions
 CREATE TABLE memory_versions (
     id UUID PRIMARY KEY,
-    memory_id UUID,
+    memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    version BIGINT NOT NULL,
     old_content TEXT,
     new_content TEXT,
     reason TEXT,
-    created_at TIMESTAMP
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Knowledge Graph relationships (Emulated when Graph DB is off)
 CREATE TABLE memory_links (
-    memory_id UUID,
-    related_memory_id UUID,
-    relation_type TEXT,
-    PRIMARY KEY (memory_id, related_memory_id, relation_type)
+    tenant_id UUID NOT NULL,
+    memory_id UUID NOT NULL,
+    related_memory_id UUID NOT NULL,
+    relation_type TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, memory_id, related_memory_id, relation_type)
+);
+
+-- Named Storage Profiles (Per-tenant / per-memory-type backend routing)
+CREATE TABLE storage_profiles (
+    name TEXT PRIMARY KEY,
+    config JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Projection Cursors (Drives idempotent indexing & zero-downtime migrations)
+CREATE TABLE projection_checkpoints (
+    profile_name TEXT NOT NULL,
+    tenant_id UUID NOT NULL,
+    last_event_id BIGINT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (profile_name, tenant_id)
 );
 ```
 
@@ -323,13 +368,13 @@ docker run memgo:latest server start --role=worker --replicas=10
 memgo/
 ├── cmd/
 │   └── memgo/            # Single CLI entrypoint (start frontend/worker/all)
-├── doc/                  # Architecture, API, and design documentation
+├── doc/                  # Architecture, API, and design docs (storage-architecture.md)
 ├── internal/             
 │   ├── frontend/         # API, Routing, Auth logic, Scatter-Gather Engine
 │   ├── history/          # Event sourcing, DB appending, Versioning
 │   ├── matching/         # Task queue management & long-polling channels
 │   ├── worker/           # Task execution, LLM extraction, Reflection Crons
-│   ├── storage/          # Pluggable Driver Interface (pgvector, qdrant, milvus, chromadb, neo4j)
+│   ├── storage/          # Driver registry & pluggable stores (pgvector, qdrant, milvus, chromadb, neo4j)
 │   └── models/           # Domain structs & DB mappings
 ├── llmcpp/               # Local LLM & embedding runtime (llama.cpp) for local runs
 ├── pkg/                  
