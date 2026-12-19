@@ -23,9 +23,14 @@ type EventReader interface {
 	ListSince(ctx context.Context, tenantID string, afterEventID int64, limit int) ([]models.HistoryEvent, error)
 }
 
+type VectorPool interface {
+	Vector(profileName string) storage.VectorStore
+}
+
 type ProjectorDeps struct {
 	Metadata    storage.MetadataStore
 	Vector      storage.VectorStore
+	VectorPool  VectorPool
 	Lexical     storage.LexicalStore
 	Graph       storage.GraphStore
 	Embedder    Embedder
@@ -165,7 +170,8 @@ func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile
 		}
 	}
 
-	if p.deps.Vector != nil && p.deps.Embedder != nil {
+	vector := p.vectorStore(profile.Name)
+	if vector != nil && p.deps.Embedder != nil {
 		vectors, err := p.deps.Embedder.EmbedBatch(ctx, []string{mem.Content})
 		if err != nil {
 			return fmt.Errorf("embedding memory %s: %w", mem.ID, err)
@@ -174,7 +180,7 @@ func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile
 			return fmt.Errorf("embedder returned invalid vector for memory %s", mem.ID)
 		}
 		spec := p.indexSpec(profile, mem.TenantID)
-		err = p.deps.Vector.UpsertBatch(ctx, spec, []storage.VectorRecord{{
+		err = vector.UpsertBatch(ctx, spec, []storage.VectorRecord{{
 			MemoryID:   mem.ID,
 			TenantID:   mem.TenantID,
 			MemoryType: mem.MemoryType,
@@ -195,8 +201,8 @@ func (p *Projector) deleteFromIndexes(ctx context.Context, profile storage.Profi
 			return fmt.Errorf("deleting lexical memory %s: %w", memoryID, err)
 		}
 	}
-	if p.deps.Vector != nil {
-		if err := p.deps.Vector.DeleteBatch(ctx, p.indexSpec(profile, tenantID), []string{memoryID}); err != nil {
+	if vector := p.vectorStore(profile.Name); vector != nil {
+		if err := vector.DeleteBatch(ctx, p.indexSpec(profile, tenantID), []string{memoryID}); err != nil {
 			return fmt.Errorf("deleting vector memory %s: %w", memoryID, err)
 		}
 	}
@@ -206,6 +212,15 @@ func (p *Projector) deleteFromIndexes(ctx context.Context, profile storage.Profi
 		}
 	}
 	return nil
+}
+
+func (p *Projector) vectorStore(profileName string) storage.VectorStore {
+	if p.deps.VectorPool != nil && profileName != "" {
+		if pooled := p.deps.VectorPool.Vector(profileName); pooled != nil {
+			return pooled
+		}
+	}
+	return p.deps.Vector
 }
 
 func (p *Projector) advance(ctx context.Context, profileName string, tenantID string, eventID int64, status string) error {

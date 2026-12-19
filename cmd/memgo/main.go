@@ -33,6 +33,7 @@ type runtimeDeps struct {
 	events      history.EventRepository
 	tasks       matching.TaskRepository
 	checkpoints worker.CheckpointStore
+	expiry      worker.ExpiryStore
 	embedder    worker.Embedder
 	completer   worker.LLMCompleter
 	profile     storage.Profile
@@ -82,11 +83,15 @@ func run(args []string, logger *slog.Logger) error {
 	historySvc := history.NewService(deps.events)
 	matchingSvc := matching.NewService(deps.tasks)
 
+	vectorPool := storage.NewPool(storage.DefaultRegistry(), deps.vector)
 	var router *storage.Router
 	if cfg.StorageConfigPath != "" {
 		loaded, profiles, err := storage.LoadRouterFromFile(cfg.StorageConfigPath)
 		if err != nil {
 			return fmt.Errorf("loading storage config: %w", err)
+		}
+		if err := vectorPool.OpenProfiles(ctx, profiles); err != nil {
+			return fmt.Errorf("opening profile vector stores: %w", err)
 		}
 		router = loaded
 		logger.Info("loaded storage router config", "path", cfg.StorageConfigPath, "profiles", len(profiles))
@@ -96,6 +101,7 @@ func run(args []string, logger *slog.Logger) error {
 			return fmt.Errorf("initializing storage router: %w", err)
 		}
 	}
+	defer func() { _ = vectorPool.Close() }()
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
@@ -110,6 +116,7 @@ func run(args []string, logger *slog.Logger) error {
 		projector := worker.NewProjector(worker.ProjectorDeps{
 			Metadata:    deps.metadata,
 			Vector:      deps.vector,
+			VectorPool:  vectorPool,
 			Lexical:     deps.lexical,
 			Graph:       deps.graph,
 			Embedder:    deps.embedder,
@@ -117,6 +124,14 @@ func run(args []string, logger *slog.Logger) error {
 			Router:      router,
 		})
 		runner.Register(models.QueueIndexing, projector.HandleTask)
+		reflector := worker.NewReflector(worker.ReflectorDeps{
+			Expiry:    deps.expiry,
+			Metadata:  deps.metadata,
+			History:   historySvc,
+			Matching:  matchingSvc,
+			BatchSize: cfg.MaxBatchSize,
+		})
+		runner.Register(models.QueueReflection, reflector.HandleTask)
 		if deps.completer != nil {
 			extractor := worker.NewExtractor(worker.ExtractorDeps{
 				Completer: deps.completer,
@@ -139,6 +154,7 @@ func run(args []string, logger *slog.Logger) error {
 		srv := frontend.NewServer(frontend.Dependencies{
 			Metadata:       deps.metadata,
 			Vector:         deps.vector,
+			VectorPool:     vectorPool,
 			Lexical:        deps.lexical,
 			Graph:          deps.graph,
 			Embedder:       deps.embedder,
@@ -223,6 +239,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			events:      memStore,
 			tasks:       memStore,
 			checkpoints: memStore,
+			expiry:      memStore,
 			embedder:    embedder,
 			completer:   completer,
 			profile: storage.Profile{
@@ -279,6 +296,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		events:      pgStore,
 		tasks:       pgStore,
 		checkpoints: pgStore,
+		expiry:      pgStore,
 		embedder:    embedder,
 		completer:   completer,
 		profile: storage.Profile{

@@ -127,6 +127,22 @@ func (s *Store) ListUnindexed(ctx context.Context, tenantID string, afterEventID
 	return s.ListSince(ctx, tenantID, afterEventID, limit)
 }
 
+func (s *Store) ListExpired(_ context.Context, now time.Time, limit int) ([]models.Memory, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	expired := make([]models.Memory, 0)
+	for _, m := range s.memories {
+		if m.ExpiresAt == nil || m.ExpiresAt.After(now) {
+			continue
+		}
+		expired = append(expired, m)
+		if limit > 0 && len(expired) >= limit {
+			break
+		}
+	}
+	return expired, nil
+}
+
 func (s *Store) LatestVersion(_ context.Context, tenantID string, memoryID string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

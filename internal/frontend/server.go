@@ -34,9 +34,14 @@ type QueryEmbedder interface {
 	EmbedBatch(ctx context.Context, texts []string) ([][]float32, error)
 }
 
+type VectorPool interface {
+	Vector(profileName string) storage.VectorStore
+}
+
 type Dependencies struct {
 	Metadata       storage.MetadataStore
 	Vector         storage.VectorStore
+	VectorPool     VectorPool
 	Lexical        storage.LexicalStore
 	Graph          storage.GraphStore
 	Embedder       QueryEmbedder
@@ -626,6 +631,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	items = ApplyRankingSignals(items, time.Now().UTC(), DefaultRankingWeights())
+
 	writeJSON(w, http.StatusOK, models.SearchResult{
 		Items:          items,
 		DegradedStores: degraded,
@@ -685,8 +692,13 @@ func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]mode
 	}
 
 	var tasks []func() outcome
-	if s.deps.Vector != nil && len(req.Embedding) > 0 {
-		vector := s.deps.Vector
+	vector := s.deps.Vector
+	if s.deps.VectorPool != nil && spec.Profile != "" {
+		if pooled := s.deps.VectorPool.Vector(spec.Profile); pooled != nil {
+			vector = pooled
+		}
+	}
+	if vector != nil && len(req.Embedding) > 0 {
 		tasks = append(tasks, func() outcome {
 			storeCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
 			defer cancel()

@@ -1,0 +1,67 @@
+package frontend
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/kunalavghade/MemGo/internal/models"
+)
+
+func TestApplyRankingSignals(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	items := []models.RankedMemory{
+		{
+			Memory: models.Memory{
+				ID:         "old-low",
+				Importance: 0.1,
+				Confidence: 0.2,
+				UpdatedAt:  now.Add(-30 * 24 * time.Hour),
+			},
+			Score: 0.02,
+		},
+		{
+			Memory: models.Memory{
+				ID:         "new-high",
+				Importance: 1.5,
+				Confidence: 0.9,
+				UpdatedAt:  now.Add(-1 * time.Hour),
+			},
+			Score: 0.02,
+		},
+		{
+			Memory: models.Memory{
+				ID:         "mid",
+				Importance: -0.5,
+				Confidence: 0.5,
+				UpdatedAt:  now.Add(-7 * 24 * time.Hour),
+			},
+			Score: 0.02,
+		},
+	}
+
+	got := ApplyRankingSignals(items, now, DefaultRankingWeights())
+	if got[0].Memory.ID != "new-high" {
+		t.Fatalf("got top item %q want new-high", got[0].Memory.ID)
+	}
+	if got[1].Memory.ID != "mid" {
+		t.Fatalf("got second item %q want mid", got[1].Memory.ID)
+	}
+	if got[2].Memory.ID != "old-low" {
+		t.Fatalf("got third item %q want old-low", got[2].Memory.ID)
+	}
+}
+
+func TestRecencyDecayHalfLife(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	got := recencyDecay(now.Add(-168*time.Hour), now, 168)
+	if math.Abs(got-0.5) > 1e-9 {
+		t.Fatalf("got half-life decay %v want 0.5", got)
+	}
+	if got := recencyDecay(now.Add(time.Hour), now, 168); got != 1.0 {
+		t.Fatalf("future timestamp should clamp to 1.0, got %v", got)
+	}
+	if got := recencyDecay(time.Time{}, now, 168); got != 0 {
+		t.Fatalf("zero updated_at should return 0, got %v", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -170,6 +171,39 @@ func (s *Store) FilterIDs(ctx context.Context, tenantID string, filter map[strin
 
 func (s *Store) ListUnindexed(ctx context.Context, tenantID string, afterEventID int64, limit int) ([]models.HistoryEvent, error) {
 	return s.ListSince(ctx, tenantID, afterEventID, limit)
+}
+
+func (s *Store) ListExpired(ctx context.Context, now time.Time, limit int) ([]models.Memory, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
+			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
+			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+		FROM memories
+		WHERE expires_at IS NOT NULL AND expires_at <= $1
+		ORDER BY expires_at ASC
+		LIMIT $2
+	`, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("listing expired memories: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]models.Memory, 0)
+	for rows.Next() {
+		m, err := scanMemory(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning expired memory: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating expired memories: %w", err)
+	}
+	return out, nil
 }
 
 func scanMemory(row pgx.Row) (models.Memory, error) {

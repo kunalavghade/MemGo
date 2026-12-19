@@ -1,12 +1,94 @@
 package frontend
 
 import (
+	"math"
 	"slices"
+	"time"
 
 	"github.com/kunalavghade/MemGo/internal/models"
 )
 
-const defaultRRFConstant = 60.0
+const (
+	defaultRRFConstant   = 60.0
+	defaultHalfLifeHours = 168.0
+)
+
+type RankingWeights struct {
+	RRF           float64
+	Importance    float64
+	Confidence    float64
+	Recency       float64
+	HalfLifeHours float64
+}
+
+func DefaultRankingWeights() RankingWeights {
+	return RankingWeights{
+		RRF:           1.0,
+		Importance:    0.15,
+		Confidence:    0.10,
+		Recency:       0.10,
+		HalfLifeHours: defaultHalfLifeHours,
+	}
+}
+
+func ApplyRankingSignals(items []models.RankedMemory, now time.Time, weights RankingWeights) []models.RankedMemory {
+	if len(items) == 0 {
+		return items
+	}
+	halfLife := weights.HalfLifeHours
+	if halfLife <= 0 {
+		halfLife = defaultHalfLifeHours
+	}
+
+	ranked := make([]models.RankedMemory, len(items))
+	copy(ranked, items)
+
+	for i := range ranked {
+		item := &ranked[i]
+		imp := clampScore(item.Memory.Importance)
+		conf := clampScore(item.Memory.Confidence)
+		recency := recencyDecay(item.Memory.UpdatedAt, now, halfLife)
+		item.Score = weights.RRF*item.Score + weights.Importance*imp + weights.Confidence*conf + weights.Recency*recency
+	}
+
+	slices.SortFunc(ranked, func(a, b models.RankedMemory) int {
+		if a.Score > b.Score {
+			return -1
+		}
+		if a.Score < b.Score {
+			return 1
+		}
+		if a.Memory.ID < b.Memory.ID {
+			return -1
+		}
+		if a.Memory.ID > b.Memory.ID {
+			return 1
+		}
+		return 0
+	})
+	return ranked
+}
+
+func recencyDecay(updatedAt time.Time, now time.Time, halfLifeHours float64) float64 {
+	if updatedAt.IsZero() || now.IsZero() {
+		return 0
+	}
+	ageHours := now.Sub(updatedAt).Hours()
+	if ageHours <= 0 {
+		return 1.0
+	}
+	return math.Pow(0.5, ageHours/halfLifeHours)
+}
+
+func clampScore(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
 
 func FuseRRF(resultSets [][]models.ScoredHit, k float64, limit int) []models.ScoredHit {
 	if k <= 0 {
