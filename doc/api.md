@@ -12,6 +12,7 @@ All memory endpoints scope data by tenant via `X-Tenant-ID` header (or `tenant_i
 | `POST` | `/v1/memories` | Append `MemoryCreated`, persist row, enqueue projection (`201 Created`) |
 | `GET` | `/v1/memories/{id}` | Fetch canonical memory (`200 OK` / `404 Not Found`) |
 | `GET` | `/v1/memories/{id}/history` | List append-only event log for a memory (`200 OK`) |
+| `POST` | `/v1/memories/{id}/links` | Add a knowledge-graph edge from a memory (`201 Created`) |
 | `PATCH` | `/v1/memories/{id}` | Optimistic update requiring `expected_version` (`200 OK` / `409 Conflict`) |
 | `DELETE` | `/v1/memories/{id}` | Append `MemoryDeleted`, delete row, enqueue delete projection (`200 OK`) |
 | `POST` | `/v1/memories/extract` | Enqueue async LLM extraction task (`202 Accepted`) |

@@ -155,6 +155,12 @@ type HistoryResponse struct {
 	Events   []HistoryEvent `json:"events"`
 }
 
+type Edge struct {
+	MemoryID        string `json:"memory_id"`
+	RelatedMemoryID string `json:"related_memory_id"`
+	RelationType    string `json:"relation_type"`
+}
+
 type SearchRequest struct {
 	TenantID    string          `json:"tenant_id,omitempty"`
 	MemoryType  MemoryType      `json:"memory_type,omitempty"`
@@ -269,6 +275,18 @@ func (c *Client) History(ctx context.Context, memoryID string) (HistoryResponse,
 	var resp HistoryResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/memories/"+url.PathEscape(memoryID)+"/history", c.tenantID, nil, &resp); err != nil {
 		return HistoryResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *Client) Link(ctx context.Context, memoryID string, relatedMemoryID string, relationType string) (Edge, error) {
+	var resp Edge
+	payload := map[string]string{
+		"related_memory_id": relatedMemoryID,
+		"relation_type":     relationType,
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/memories/"+url.PathEscape(memoryID)+"/links", c.tenantID, payload, &resp); err != nil {
+		return Edge{}, err
 	}
 	return resp, nil
 }

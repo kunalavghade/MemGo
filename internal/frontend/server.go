@@ -104,6 +104,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/memories", s.handleCreateMemory)
 	s.mux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
 	s.mux.HandleFunc("GET /v1/memories/{id}/history", s.handleGetMemoryHistory)
+	s.mux.HandleFunc("POST /v1/memories/{id}/links", s.handleAddMemoryLink)
 	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
 	s.mux.HandleFunc("POST /v1/memories/extract", s.handleExtractAsync)
@@ -334,6 +335,49 @@ func (s *Server) handleGetMemoryHistory(w http.ResponseWriter, r *http.Request) 
 		MemoryID: memoryID,
 		Events:   events,
 	})
+}
+
+type addLinkRequest struct {
+	RelatedMemoryID string `json:"related_memory_id"`
+	RelationType    string `json:"relation_type"`
+}
+
+func (s *Server) handleAddMemoryLink(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.Header.Get(headerTenantID)
+	memoryID := r.PathValue("id")
+	if tenantID == "" || memoryID == "" {
+		writeError(w, http.StatusBadRequest, "X-Tenant-ID header and memory id are required")
+		return
+	}
+	if s.deps.Graph == nil {
+		writeError(w, http.StatusServiceUnavailable, "graph store is unavailable")
+		return
+	}
+
+	var req addLinkRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.RelatedMemoryID == "" || req.RelationType == "" {
+		writeError(w, http.StatusBadRequest, "related_memory_id and relation_type are required")
+		return
+	}
+	if _, err := s.deps.Metadata.GetByID(r.Context(), tenantID, memoryID); err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+
+	edge := models.Edge{
+		MemoryID:        memoryID,
+		RelatedMemoryID: req.RelatedMemoryID,
+		RelationType:    req.RelationType,
+	}
+	if err := s.deps.Graph.UpsertEdges(r.Context(), tenantID, []models.Edge{edge}); err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, edge)
 }
 
 type updateMemoryRequest struct {

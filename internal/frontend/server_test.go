@@ -454,3 +454,30 @@ func TestServerAPIKeyAuth(t *testing.T) {
 		t.Fatalf("x-api-key status %d want 201", headerRec.Code)
 	}
 }
+
+func TestServerAddMemoryLink(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	a := models.Memory{ID: "mem-a", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "go", Version: 1}
+	b := models.Memory{ID: "mem-b", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "channels", Version: 1}
+	_, _ = store.Create(ctx, a)
+	_, _ = store.Create(ctx, b)
+
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Graph:    store,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories/mem-a/links", bytes.NewBufferString(`{"related_memory_id":"mem-b","relation_type":"uses"}`))
+	req.Header.Set("X-Tenant-ID", "t-1")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("link status %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	hits, err := store.Traverse(ctx, "t-1", []string{"mem-a"}, 1, 5)
+	if err != nil || len(hits) != 1 || hits[0].MemoryID != "mem-b" {
+		t.Fatalf("expected graph hit mem-b, got hits=%+v err=%v", hits, err)
+	}
+}
