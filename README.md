@@ -10,11 +10,14 @@ Run locally with the ephemeral in-memory store:
 make run MODE=memory
 ```
 
-Start with any backend (`memory`, `postgres`, `chromadb`, `qdrant`, `milvus`, `neo4j`) and run the E2E smoke test in a second terminal:
+Open the embedded dashboard at `http://localhost:8080/`.
+
+Start with any backend (`memory`, `postgres`, `chromadb`, `qdrant`, `milvus`, `neo4j`) and run the E2E smoke test or benchmark in a second terminal:
 
 ```bash
 POSTGRES_PORT=5433 make run MODE=postgres
 make e2e
+make e2e-bench
 ```
 
 Run with PostgreSQL + `pgvector` via Docker Compose:

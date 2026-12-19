@@ -481,3 +481,20 @@ func TestServerAddMemoryLink(t *testing.T) {
 		t.Fatalf("expected graph hit mem-b, got hits=%+v err=%v", hits, err)
 	}
 }
+
+func TestServerServesDashboard(t *testing.T) {
+	srv := frontend.NewServer(frontend.Dependencies{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("got content-type %q want text/html", rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Body.String(), "MemGo Dashboard") {
+		t.Fatalf("dashboard html missing title")
+	}
+}

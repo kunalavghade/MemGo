@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MemGo Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #131b31;
+      --border: #243154;
+      --text: #e6ecff;
+      --muted: #93a4cf;
+      --accent: #6aa4ff;
+      --danger: #ff6b7a;
+      --ok: #46d39a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1529;
+    }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .status { font-size: 13px; color: var(--ok); }
+    .config-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    main {
+      max-width: 1120px;
+      margin: 20px auto;
+      padding: 0 20px 40px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    section.wide { grid-column: 1 / -1; }
+    h2 { margin: 0; font-size: 15px; color: var(--text); }
+    label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+    input, select, textarea, button {
+      font: inherit;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #0c1326;
+      color: var(--text);
+      padding: 8px 10px;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    button {
+      cursor: pointer;
+      background: var(--accent);
+      color: #061024;
+      border: none;
+      font-weight: 600;
+      padding: 8px 14px;
+    }
+    button.secondary { background: #1d2948; color: var(--text); border: 1px solid var(--border); }
+    button.danger { background: var(--danger); color: #190508; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .row > * { flex: 1; min-width: 120px; }
+    .row > button { flex: 0 0 auto; min-width: auto; }
+    .meta { font-size: 12px; color: var(--muted); }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      background: #0d152a;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .item-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    pre {
+      margin: 0;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #090f1f;
+      overflow-x: auto;
+      font-size: 12px;
+      max-height: 260px;
+    }
+    .error { color: var(--danger); font-size: 13px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>MemGo Dashboard</h1>
+      <div class="status" id="healthStatus">Checking health...</div>
+    </div>
+    <div class="config-bar">
+      <input id="tenantId" class="mono" style="width: 300px" value="00000000-0000-4000-8000-000000000001" aria-label="Tenant ID" placeholder="Tenant UUID">
+      <input id="apiKey" class="mono" type="password" style="width: 180px" aria-label="API Key" placeholder="API key (optional)">
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>Create Memory</h2>
+      <label>Type
+        <select id="createType">
+          <option value="preference">preference</option>
+          <option value="semantic">semantic</option>
+          <option value="episodic">episodic</option>
+          <option value="profile">profile</option>
+          <option value="skill">skill</option>
+        </select>
+      </label>
+      <label>Content
+        <textarea id="createContent" placeholder="User prefers Go concurrency and minimal dependencies"></textarea>
+      </label>
+      <div class="row">
+        <label>Importance (0..1)<input id="createImportance" type="number" step="0.1" min="0" max="1" value="0.7"></label>
+        <label>Confidence (0..1)<input id="createConfidence" type="number" step="0.1" min="0" max="1" value="0.9"></label>
+      </div>
+      <div class="row">
+        <button id="createBtn" type="button">Create Memory</button>
+        <span class="error" id="createMsg"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Search Memories</h2>
+      <label>Query
+        <input id="searchQuery" placeholder="channels concurrency">
+      </label>
+      <div class="row">
+        <label>Limit<input id="searchLimit" type="number" min="1" max="100" value="10"></label>
+        <label>Consistency
+          <select id="searchConsistency">
+            <option value="eventual">eventual</option>
+            <option value="session">session</option>
+            <option value="strong">strong</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="searchBtn" type="button">Search</button>
+        <span class="meta" id="searchMeta"></span>
+      </div>
+      <div class="list" id="searchResults"></div>
+    </section>
+
+    <section>
+      <h2>Add Graph Link</h2>
+      <label>Source Memory ID<input id="linkSource" class="mono" placeholder="UUID"></label>
+      <label>Related Memory ID<input id="linkTarget" class="mono" placeholder="UUID"></label>
+      <label>Relation Type<input id="linkRelation" class="mono" value="RELATED_TO"></label>
+      <div class="row">
+        <button id="linkBtn" type="button" class="secondary">Add Link</button>
+        <span class="meta" id="linkMsg"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Memory History</h2>
+      <div class="row">
+        <input id="historyId" class="mono" placeholder="Memory UUID">
+        <button id="historyBtn" type="button" class="secondary">Load History</button>
+      </div>
+      <pre id="historyOut">No history loaded.</pre>
+    </section>
+
+    <section class="wide">
+      <div class="row" style="justify-content: space-between;">
+        <h2>Live Prometheus Metrics</h2>
+        <button id="metricsBtn" type="button" class="secondary">Refresh Metrics</button>
+      </div>
+      <pre id="metricsOut">Click Refresh Metrics to load /metrics.</pre>
+    </section>
+  </main>
+
+  <script>
+    const el = (id) => document.getElementById(id);
+
+    function authHeaders() {
+      const headers = { "Content-Type": "application/json", "X-Tenant-ID": el("tenantId").value.trim() };
+      const key = el("apiKey").value.trim();
+      if (key) headers["Authorization"] = "Bearer " + key;
+      return headers;
+    }
+
+    async function api(method, path, body) {
+      const opts = { method, headers: authHeaders() };
+      if (body !== undefined) opts.body = JSON.stringify(body);
+      const res = await fetch(path, opts);
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      return data;
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/healthz");
+        el("healthStatus").textContent = res.ok ? "Status: healthy" : "Status: degraded";
+      } catch (_) {
+        el("healthStatus").textContent = "Status: unreachable";
+      }
+    }
+
+    el("createBtn").addEventListener("click", async () => {
+      el("createMsg").textContent = "";
+      try {
+        const resp = await api("POST", "/v1/memories", {
+          tenant_id: el("tenantId").value.trim(),
+          memory_type: el("createType").value,
+          content: el("createContent").value.trim(),
+          importance: Number(el("createImportance").value),
+          confidence: Number(el("createConfidence").value)
+        });
+        el("createContent").value = "";
+        el("historyId").value = resp.memory.id;
+        el("linkSource").value = resp.memory.id;
+        el("createMsg").textContent = "Created " + resp.memory.id;
+        el("createMsg").style.color = "var(--ok)";
+      } catch (err) {
+        el("createMsg").style.color = "var(--danger)";
+        el("createMsg").textContent = err.message;
+      }
+    });
+
+    el("searchBtn").addEventListener("click", async () => {
+      const container = el("searchResults");
+      container.innerHTML = "";
+      el("searchMeta").textContent = "Searching...";
+      try {
+        const resp = await api("POST", "/v1/memories/search", {
+          tenant_id: el("tenantId").value.trim(),
+          query: el("searchQuery").value.trim(),
+          limit: Number(el("searchLimit").value) || 10,
+          consistency: el("searchConsistency").value
+        });
+        const degraded = (resp.degraded_stores || []).join(", ");
+        el("searchMeta").textContent = `${(resp.items || []).length} hit(s) in ${resp.latency_ms}ms` + (degraded ? ` (degraded: ${degraded})` : "");
+        for (const hit of (resp.items || [])) {
+          const card = document.createElement("div");
+          card.className = "item";
+          const head = document.createElement("div");
+          head.className = "item-head";
+          const idSpan = document.createElement("span");
+          idSpan.className = "mono";
+          idSpan.textContent = hit.memory.id;
+          const scoreSpan = document.createElement("span");
+          scoreSpan.textContent = `${hit.memory.memory_type} · score ${Number(hit.score).toFixed(4)}`;
+          head.append(idSpan, scoreSpan);
+          const body = document.createElement("div");
+          body.textContent = hit.memory.content;
+          const actions = document.createElement("div");
+          actions.className = "row";
+          const histBtn = document.createElement("button");
+          histBtn.className = "secondary";
+          histBtn.textContent = "History";
+          histBtn.onclick = () => { el("historyId").value = hit.memory.id; el("historyBtn").click(); };
+          const delBtn = document.createElement("button");
+          delBtn.className = "danger";
+          delBtn.textContent = "Delete";
+          delBtn.onclick = async () => {
+            await api("DELETE", "/v1/memories/" + encodeURIComponent(hit.memory.id));
+            card.remove();
+          };
+          actions.append(histBtn, delBtn);
+          card.append(head, body, actions);
+          container.appendChild(card);
+        }
+      } catch (err) {
+        el("searchMeta").textContent = err.message;
+      }
+    });
+
+    el("linkBtn").addEventListener("click", async () => {
+      try {
+        const src = el("linkSource").value.trim();
+        await api("POST", "/v1/memories/" + encodeURIComponent(src) + "/links", {
+          related_memory_id: el("linkTarget").value.trim(),
+          relation_type: el("linkRelation").value.trim()
+        });
+        el("linkMsg").textContent = "Link added";
+      } catch (err) {
+        el("linkMsg").textContent = err.message;
+      }
+    });
+
+    el("historyBtn").addEventListener("click", async () => {
+      try {
+        const id = el("historyId").value.trim();
+        const resp = await api("GET", "/v1/memories/" + encodeURIComponent(id) + "/history");
+        el("historyOut").textContent = JSON.stringify(resp, null, 2);
+      } catch (err) {
+        el("historyOut").textContent = err.message;
+      }
+    });
+
+    el("metricsBtn").addEventListener("click", async () => {
+      const res = await fetch("/metrics");
+      el("metricsOut").textContent = await res.text();
+    });
+
+    checkHealth();
+  </script>
+</body>
+</html>
