@@ -31,6 +31,8 @@ type Config struct {
 	QdrantURL           string
 	QdrantAPIKey        string
 	QdrantQuantization  string
+	MilvusURL           string
+	MilvusToken         string
 	EmbeddingURL        string
 	EmbeddingModel      string
 	EmbeddingDimensions int
@@ -63,6 +65,8 @@ func LoadFromEnv() (Config, error) {
 		QdrantURL:          os.Getenv("QDRANT_URL"),
 		QdrantAPIKey:       os.Getenv("QDRANT_API_KEY"),
 		QdrantQuantization: os.Getenv("QDRANT_QUANTIZATION"),
+		MilvusURL:          os.Getenv("MILVUS_URL"),
+		MilvusToken:        os.Getenv("MILVUS_TOKEN"),
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
@@ -207,6 +211,9 @@ func (c Config) Validate() error {
 	}
 	if c.VectorProvider == "qdrant" && c.QdrantURL == "" {
 		errs = append(errs, errors.New("QDRANT_URL is required when VECTOR_STORE_PROVIDER=qdrant"))
+	}
+	if c.VectorProvider == "milvus" && c.MilvusURL == "" {
+		errs = append(errs, errors.New("MILVUS_URL is required when VECTOR_STORE_PROVIDER=milvus"))
 	}
 	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
 		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))

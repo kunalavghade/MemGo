@@ -96,6 +96,8 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `QDRANT_URL` | empty | Required when `VECTOR_STORE_PROVIDER=qdrant` |
 | `QDRANT_API_KEY` | empty | Optional `api-key` header |
 | `QDRANT_QUANTIZATION` | empty | Set `int8` for scalar quantization |
+| `MILVUS_URL` | empty | Required when `VECTOR_STORE_PROVIDER=milvus` (`-tags milvus`) |
+| `MILVUS_TOKEN` | empty | Optional Bearer token |
 | `MEMGO_EMBEDDING_URL` | empty | Enables `llmcpp` embedder & extraction worker |
 | `MEMGO_EMBEDDING_MODEL` | empty | Required when `MEMGO_EMBEDDING_URL` is set |
 | `MEMGO_EMBEDDING_DIMENSIONS` | `0` | Expected vector dimension (strict check when `> 0`) |

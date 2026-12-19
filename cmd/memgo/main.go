@@ -442,6 +442,11 @@ func vectorDriverConfig(cfg config.Config) map[string]any {
 			"api_key":      cfg.QdrantAPIKey,
 			"quantization": cfg.QdrantQuantization,
 		}
+	case "milvus":
+		return map[string]any{
+			"url":   cfg.MilvusURL,
+			"token": cfg.MilvusToken,
+		}
 	default:
 		return map[string]any{}
 	}
