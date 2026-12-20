@@ -137,7 +137,10 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		}
 		w.Header().Set(headerRequestID, requestID)
 
-		ctx, cancel := context.WithTimeout(r.Context(), s.deps.RequestTimeout)
+		trace := ResolveTrace(r.Header.Get(headerTraceparent))
+		w.Header().Set(headerTraceparent, trace.Header)
+
+		ctx, cancel := context.WithTimeout(WithTrace(r.Context(), trace), s.deps.RequestTimeout)
 		defer cancel()
 
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}

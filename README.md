@@ -167,6 +167,7 @@ results, _ := client.Search(ctx, sdk.SearchRequest{
 | [doc/storage-architecture.md](doc/storage-architecture.md) | Event-driven projections, Go store interfaces, capabilities, zero-downtime migrations |
 | [doc/api.md](doc/api.md) | Every HTTP endpoint, `curl` examples, Go SDK snippet, and complete env var reference |
 | [doc/testing.md](doc/testing.md) | Unit tests, benchmarks, live Postgres/ChromaDB/Qdrant/Neo4j smoke tests, `make run-full` |
+| [doc/docker.md](doc/docker.md) | Complete Docker Compose profiles, `llamacpp`/`ollama` auto-pull, auth, and standalone builds |
 | [doc/roadmap.md](doc/roadmap.md) | High-level roadmap, schema overview, and deployment summary |
 
 ---

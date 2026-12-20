@@ -20,7 +20,7 @@ services:
       context: ../..
       dockerfile: deployments/docker/Dockerfile
       args:
-        BUILD_TAGS: "${MEMGO_BUILD_TAGS:-chromadb,qdrant,milvus,neo4j}"
+        BUILD_TAGS: "${MEMGO_BUILD_TAGS:-chromadb,qdrant,milvus,neo4j,pinecone,weaviate}"
     command: ["start", "--role=all"]
     ports:
       - "${MEMGO_PORT:-8080}:8080"
@@ -41,6 +41,7 @@ services:
       MEMGO_CHAT_MODEL: "${MEMGO_CHAT_MODEL:-}"
       MEMGO_EMBEDDING_DIMENSIONS: "${MEMGO_EMBEDDING_DIMENSIONS:-0}"
       MEMGO_API_KEY: "${MEMGO_API_KEY:-}"
+      MEMGO_TENANT_API_KEYS: "${MEMGO_TENANT_API_KEYS:-}"
       MEMGO_RATE_LIMIT_RPS: "${MEMGO_RATE_LIMIT_RPS:-0}"
     depends_on:
       postgres:
