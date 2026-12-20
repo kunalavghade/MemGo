@@ -3,7 +3,6 @@ package frontend
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -55,6 +54,7 @@ type Dependencies struct {
 	Router         *storage.Router
 	Metrics        *Metrics
 	APIKey         string
+	TenantAPIKeys  string
 	RateLimitRPS   int
 	StoreTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -65,6 +65,7 @@ type Dependencies struct {
 type Server struct {
 	deps    Dependencies
 	metrics *Metrics
+	auth    *Authenticator
 	limiter *RateLimiter
 	mux     *http.ServeMux
 }
@@ -90,6 +91,7 @@ func NewServer(deps Dependencies) *Server {
 	s := &Server{
 		deps:    deps,
 		metrics: metrics,
+		auth:    NewAuthenticator(deps.APIKey, deps.TenantAPIKeys),
 		limiter: NewRateLimiter(deps.RateLimitRPS),
 		mux:     http.NewServeMux(),
 	}
@@ -139,9 +141,15 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		defer cancel()
 
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		if s.isUnauthorized(r) {
-			writeError(rec, http.StatusUnauthorized, "unauthorized")
-			s.metrics.RecordRequest("unauthorized", rec.status, time.Since(start).Milliseconds())
+		if authStatus := s.auth.Check(r); authStatus != http.StatusOK {
+			label := "unauthorized"
+			msg := "unauthorized"
+			if authStatus == http.StatusForbidden {
+				label = "forbidden"
+				msg = "tenant mismatch"
+			}
+			writeError(rec, authStatus, msg)
+			s.metrics.RecordRequest(label, rec.status, time.Since(start).Milliseconds())
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/") && !s.limiter.Allow(r.Header.Get(headerTenantID)) {
@@ -157,22 +165,6 @@ func (s *Server) withRequestContext(next http.Handler) http.Handler {
 		}
 		s.metrics.RecordRequest(route, rec.status, time.Since(start).Milliseconds())
 	})
-}
-
-func (s *Server) isUnauthorized(r *http.Request) bool {
-	if s.deps.APIKey == "" || !strings.HasPrefix(r.URL.Path, "/v1/") {
-		return false
-	}
-	provided := r.Header.Get(headerAPIKey)
-	if provided == "" {
-		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-			provided = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
-	}
-	if len(provided) != len(s.deps.APIKey) {
-		return true
-	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.deps.APIKey)) != 1
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {

@@ -201,6 +201,7 @@ func run(args []string, logger *slog.Logger) error {
 			Checkpoints:    deps.checkpoints,
 			Router:         router,
 			APIKey:         cfg.APIKey,
+			TenantAPIKeys:  cfg.TenantAPIKeys,
 			RateLimitRPS:   cfg.RateLimitRPS,
 			StoreTimeout:   cfg.StoreTimeout,
 			RequestTimeout: cfg.RequestTimeout,
