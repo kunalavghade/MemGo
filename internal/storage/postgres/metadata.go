@@ -44,7 +44,7 @@ func (s *Store) GetByID(ctx context.Context, tenantID string, memoryID string) (
 		SELECT
 			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
 			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
 		FROM memories
 		WHERE tenant_id = $1 AND id = $2
 	`, tenantID, memoryID)
@@ -68,7 +68,7 @@ func (s *Store) GetByIDs(ctx context.Context, tenantID string, memoryIDs []strin
 		SELECT
 			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
 			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
 		FROM memories
 		WHERE tenant_id = $1 AND id = ANY($2::uuid[])
 	`, tenantID, memoryIDs)
@@ -134,6 +134,21 @@ func (s *Store) Delete(ctx context.Context, tenantID string, memoryID string) er
 	return nil
 }
 
+func (s *Store) RecordAccess(ctx context.Context, tenantID string, memoryIDs []string) error {
+	if len(memoryIDs) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE memories
+		SET access_count = access_count + 1
+		WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+	`, tenantID, memoryIDs)
+	if err != nil {
+		return fmt.Errorf("recording memory access batch: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) FilterIDs(ctx context.Context, tenantID string, filter map[string]any, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 100
@@ -181,7 +196,7 @@ func (s *Store) ListExpired(ctx context.Context, now time.Time, limit int) ([]mo
 		SELECT
 			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
 			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), created_at, updated_at, expires_at
+			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
 		FROM memories
 		WHERE expires_at IS NOT NULL AND expires_at <= $1
 		ORDER BY expires_at ASC
@@ -215,7 +230,7 @@ func scanMemory(row pgx.Row) (models.Memory, error) {
 	err := row.Scan(
 		&m.ID, &m.TenantID, &m.AgentID, &m.Namespace,
 		&memoryType, &m.Content, &m.Importance, &m.Confidence,
-		&metadataJSON, &m.Version, &m.LastEventID, &m.CreatedAt, &m.UpdatedAt, &m.ExpiresAt,
+		&metadataJSON, &m.Version, &m.LastEventID, &m.AccessCount, &m.CreatedAt, &m.UpdatedAt, &m.ExpiresAt,
 	)
 	if err != nil {
 		return models.Memory{}, err

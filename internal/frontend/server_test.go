@@ -498,3 +498,27 @@ func TestServerServesDashboard(t *testing.T) {
 		t.Fatalf("dashboard html missing title")
 	}
 }
+
+func TestServerSearchIncrementsAccessCount(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	mem := models.Memory{ID: "mem-freq", TenantID: "t-1", MemoryType: models.MemoryTypeSemantic, Content: "frequency tracking", Version: 1}
+	_, _ = store.Create(ctx, mem)
+	_ = store.UpsertLexicalBatch(ctx, "t-1", []models.LexicalDoc{{MemoryID: mem.ID, TenantID: "t-1", Content: mem.Content, Version: 1}})
+
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Lexical:  lexicalAdapter{store: store},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(`{"tenant_id":"t-1","query":"frequency"}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status %d", rec.Code)
+	}
+
+	got, err := store.GetByID(ctx, "t-1", mem.ID)
+	if err != nil || got.AccessCount != 1 {
+		t.Fatalf("expected access_count=1, got %+v err=%v", got, err)
+	}
+}

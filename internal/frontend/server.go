@@ -40,6 +40,10 @@ type VectorPool interface {
 	Vector(profileName string) storage.VectorStore
 }
 
+type AccessRecorder interface {
+	RecordAccess(ctx context.Context, tenantID string, memoryIDs []string) error
+}
+
 type Dependencies struct {
 	Metadata       storage.MetadataStore
 	Vector         storage.VectorStore
@@ -715,6 +719,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			s.metrics.RecordSearchDegraded(1)
 		} else {
 			items = reranked
+		}
+	}
+
+	if len(ids) > 0 {
+		if recorder, ok := s.deps.Metadata.(AccessRecorder); ok {
+			_ = recorder.RecordAccess(r.Context(), req.TenantID, ids)
 		}
 	}
 

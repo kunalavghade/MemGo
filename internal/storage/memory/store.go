@@ -107,6 +107,19 @@ func (s *Store) Delete(_ context.Context, tenantID string, memoryID string) erro
 	return nil
 }
 
+func (s *Store) RecordAccess(_ context.Context, tenantID string, memoryIDs []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range memoryIDs {
+		key := memoryKey(tenantID, id)
+		if m, ok := s.memories[key]; ok {
+			m.AccessCount++
+			s.memories[key] = m
+		}
+	}
+	return nil
+}
+
 func (s *Store) FilterIDs(_ context.Context, tenantID string, _ map[string]any, limit int) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
