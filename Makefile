@@ -73,7 +73,7 @@ helm-lint:
 	helm lint deployments/helm/memgo
 
 compose-up:
-	docker compose -f deployments/docker/docker-compose.yml up -d postgres
+	POSTGRES_PORT=$(POSTGRES_PORT) docker compose -f deployments/docker/docker-compose.yml up -d --wait postgres
 
 compose-down:
 	docker compose -f deployments/docker/docker-compose.yml down
