@@ -18,6 +18,7 @@ type RankingWeights struct {
 	Importance    float64
 	Confidence    float64
 	Recency       float64
+	Frequency     float64
 	HalfLifeHours float64
 }
 
@@ -27,6 +28,7 @@ func DefaultRankingWeights() RankingWeights {
 		Importance:    0.15,
 		Confidence:    0.10,
 		Recency:       0.10,
+		Frequency:     0.05,
 		HalfLifeHours: defaultHalfLifeHours,
 	}
 }
@@ -48,7 +50,8 @@ func ApplyRankingSignals(items []models.RankedMemory, now time.Time, weights Ran
 		imp := clampScore(item.Memory.Importance)
 		conf := clampScore(item.Memory.Confidence)
 		recency := recencyDecay(item.Memory.UpdatedAt, now, halfLife)
-		item.Score = weights.RRF*item.Score + weights.Importance*imp + weights.Confidence*conf + weights.Recency*recency
+		freq := frequencyScore(item.Memory.AccessCount)
+		item.Score = weights.RRF*item.Score + weights.Importance*imp + weights.Confidence*conf + weights.Recency*recency + weights.Frequency*freq
 	}
 
 	slices.SortFunc(ranked, func(a, b models.RankedMemory) int {
@@ -88,6 +91,17 @@ func clampScore(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+func frequencyScore(accessCount int64) float64 {
+	if accessCount <= 0 {
+		return 0
+	}
+	score := math.Log1p(float64(accessCount)) / math.Log1p(100.0)
+	if score > 1 {
+		return 1
+	}
+	return score
 }
 
 func FuseRRF(resultSets [][]models.ScoredHit, k float64, limit int) []models.ScoredHit {

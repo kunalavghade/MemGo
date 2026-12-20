@@ -148,3 +148,38 @@ func TestExtractorRoutesDuplicateToConflictQueue(t *testing.T) {
 		t.Fatalf("unexpected conflict payload: %+v", conflictTask.Payload)
 	}
 }
+
+func TestExtractorExtractsRelationsToGraph(t *testing.T) {
+	store := memory.NewStore()
+	hist := history.NewService(store)
+	matcher := matching.NewService(store)
+	ctx := context.Background()
+
+	extractor := worker.NewExtractor(worker.ExtractorDeps{
+		Completer: stubCompleter{
+			output: `{"facts":[{"memory_type":"preference","content":"prefers Go","importance":0.9},{"memory_type":"semantic","content":"uses channels","importance":0.8}],"relations":[{"from_index":0,"to_index":1,"relation_type":"uses"}]}`,
+		},
+		Metadata: store,
+		Graph:    store,
+		History:  hist,
+		Matching: matcher,
+	})
+
+	err := extractor.HandleTask(ctx, models.Task{
+		ID:        "extract-graph",
+		QueueName: models.QueueExtraction,
+		Payload:   map[string]any{"tenant_id": "t-g", "text": "prefers Go and uses channels"},
+	})
+	if err != nil {
+		t.Fatalf("handle extract graph task: %v", err)
+	}
+
+	events, err := hist.ListSince(ctx, "t-g", 0, 10)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("expected 2 events, got %+v err=%v", events, err)
+	}
+	hits, err := store.Traverse(ctx, "t-g", []string{events[0].MemoryID}, 1, 5)
+	if err != nil || len(hits) != 1 || hits[0].MemoryID != events[1].MemoryID {
+		t.Fatalf("expected extracted edge %s -> %s, got hits=%+v err=%v", events[0].MemoryID, events[1].MemoryID, hits, err)
+	}
+}

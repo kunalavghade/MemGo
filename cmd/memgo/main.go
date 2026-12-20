@@ -16,13 +16,13 @@ import (
 	"github.com/kunalavghade/MemGo/internal/config"
 	"github.com/kunalavghade/MemGo/internal/frontend"
 	"github.com/kunalavghade/MemGo/internal/history"
+	"github.com/kunalavghade/MemGo/internal/llm"
 	"github.com/kunalavghade/MemGo/internal/matching"
 	"github.com/kunalavghade/MemGo/internal/models"
 	"github.com/kunalavghade/MemGo/internal/storage"
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 	"github.com/kunalavghade/MemGo/internal/storage/postgres"
 	"github.com/kunalavghade/MemGo/internal/worker"
-	"github.com/kunalavghade/MemGo/llmcpp"
 )
 
 type runtimeDeps struct {
@@ -132,6 +132,7 @@ func run(args []string, logger *slog.Logger) error {
 			Metadata:  deps.metadata,
 			History:   historySvc,
 			Matching:  matchingSvc,
+			Completer: deps.completer,
 			BatchSize: cfg.MaxBatchSize,
 		})
 		runner.Register(models.QueueReflection, reflector.HandleTask)
@@ -146,6 +147,7 @@ func run(args []string, logger *slog.Logger) error {
 			extractor := worker.NewExtractor(worker.ExtractorDeps{
 				Completer:  deps.completer,
 				Metadata:   deps.metadata,
+				Graph:      deps.graph,
 				History:    historySvc,
 				Matching:   matchingSvc,
 				Embedder:   deps.embedder,
@@ -330,21 +332,30 @@ func findProfile(profiles []storage.Profile, name string) (storage.Profile, bool
 }
 
 func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, func(), error) {
-	if cfg.EmbeddingURL == "" {
+	if cfg.EmbeddingURL == "" && cfg.EmbeddingProvider == "" {
 		return nil, nil, func() {}, nil
 	}
-	client, err := llmcpp.New(llmcpp.Config{
+	llmCfg := llm.Config{
+		Provider:   cfg.EmbeddingProvider,
 		BaseURL:    cfg.EmbeddingURL,
 		Model:      cfg.EmbeddingModel,
 		ChatModel:  cfg.ChatModel,
 		Dimensions: cfg.EmbeddingDimensions,
 		APIKey:     cfg.EmbeddingAPIKey,
 		Timeout:    cfg.RequestTimeout,
-	})
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("initializing llmcpp client: %w", err)
 	}
-	return client, client, func() { _ = client.Close() }, nil
+	embedder, err := llm.DefaultRegistry().OpenEmbedder(llmCfg)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("initializing embedding provider %q: %w", cfg.EmbeddingProvider, err)
+	}
+	completer, err := llm.OpenCompleter(llmCfg)
+	if err != nil {
+		return embedder, nil, func() { _ = embedder.Close() }, nil
+	}
+	return embedder, completer, func() {
+		_ = embedder.Close()
+		_ = completer.Close()
+	}, nil
 }
 
 func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (runtimeDeps, error) {

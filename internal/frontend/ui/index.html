@@ -195,6 +195,17 @@
       <pre id="historyOut">No history loaded.</pre>
     </section>
 
+    <section>
+      <h2>Extract Memories (LLM)</h2>
+      <label>Conversation Text
+        <textarea id="extractText" placeholder="User prefers Go concurrency and lives in Pune."></textarea>
+      </label>
+      <div class="row">
+        <button id="extractBtn" type="button">Extract Async</button>
+        <span class="meta" id="extractMsg"></span>
+      </div>
+    </section>
+
     <section class="wide">
       <div class="row" style="justify-content: space-between;">
         <h2>Live Prometheus Metrics</h2>
@@ -287,6 +298,19 @@
           histBtn.className = "secondary";
           histBtn.textContent = "History";
           histBtn.onclick = () => { el("historyId").value = hit.memory.id; el("historyBtn").click(); };
+          const editBtn = document.createElement("button");
+          editBtn.className = "secondary";
+          editBtn.textContent = "Edit";
+          editBtn.onclick = async () => {
+            const nextContent = window.prompt("Update memory content:", hit.memory.content);
+            if (!nextContent || nextContent.trim() === hit.memory.content) return;
+            const patched = await api("PATCH", "/v1/memories/" + encodeURIComponent(hit.memory.id), {
+              expected_version: hit.memory.version,
+              content: nextContent.trim()
+            });
+            hit.memory = patched.memory;
+            body.textContent = patched.memory.content;
+          };
           const delBtn = document.createElement("button");
           delBtn.className = "danger";
           delBtn.textContent = "Delete";
@@ -294,7 +318,7 @@
             await api("DELETE", "/v1/memories/" + encodeURIComponent(hit.memory.id));
             card.remove();
           };
-          actions.append(histBtn, delBtn);
+          actions.append(histBtn, editBtn, delBtn);
           card.append(head, body, actions);
           container.appendChild(card);
         }
@@ -323,6 +347,20 @@
         el("historyOut").textContent = JSON.stringify(resp, null, 2);
       } catch (err) {
         el("historyOut").textContent = err.message;
+      }
+    });
+
+    el("extractBtn").addEventListener("click", async () => {
+      el("extractMsg").textContent = "Queueing...";
+      try {
+        const resp = await api("POST", "/v1/memories/extract", {
+          tenant_id: el("tenantId").value.trim(),
+          text: el("extractText").value.trim()
+        });
+        el("extractText").value = "";
+        el("extractMsg").textContent = "Queued " + resp.task_id;
+      } catch (err) {
+        el("extractMsg").textContent = err.message;
       }
     });
 

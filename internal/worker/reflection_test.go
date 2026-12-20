@@ -109,3 +109,63 @@ func TestReflectorRunScheduler(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestReflectorCompressMemories(t *testing.T) {
+	store := memory.NewStore()
+	hist := history.NewService(store)
+	matcher := matching.NewService(store)
+	ctx := context.Background()
+
+	ids := []string{"old-1", "old-2"}
+	for _, id := range ids {
+		ev, err := hist.Append(ctx, history.AppendRequest{
+			MemoryID:        id,
+			TenantID:        "t-c",
+			EventType:       models.EventMemoryCreated,
+			ExpectedVersion: 0,
+		})
+		if err != nil {
+			t.Fatalf("append %s: %v", id, err)
+		}
+		if _, err := store.Create(ctx, models.Memory{
+			ID:          id,
+			TenantID:    "t-c",
+			MemoryType:  models.MemoryTypeEpisodic,
+			Content:     "note " + id,
+			Version:     ev.Version,
+			LastEventID: ev.EventID,
+		}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+
+	reflector := worker.NewReflector(worker.ReflectorDeps{
+		Metadata:  store,
+		History:   hist,
+		Matching:  matcher,
+		Completer: stubCompleter{output: "Combined note about old-1 and old-2."},
+	})
+
+	err := reflector.HandleTask(ctx, models.Task{
+		ID:        "comp-1",
+		QueueName: models.QueueReflection,
+		Payload: map[string]any{
+			"action":     "compress",
+			"tenant_id":  "t-c",
+			"memory_ids": []any{"old-1", "old-2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("compress task failed: %v", err)
+	}
+
+	for _, id := range ids {
+		if _, err := store.GetByID(ctx, "t-c", id); err == nil {
+			t.Fatalf("expected original memory %s to be deleted", id)
+		}
+	}
+	events, err := hist.ListSince(ctx, "t-c", 0, 20)
+	if err != nil || len(events) != 5 {
+		t.Fatalf("expected 5 events (2 create + 1 summary create + 2 delete), got %d err=%v", len(events), err)
+	}
+}

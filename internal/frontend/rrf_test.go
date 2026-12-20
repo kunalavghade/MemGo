@@ -65,3 +65,15 @@ func TestRecencyDecayHalfLife(t *testing.T) {
 		t.Fatalf("zero updated_at should return 0, got %v", got)
 	}
 }
+
+func TestFrequencyScoreBoostsRanking(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	items := []models.RankedMemory{
+		{Memory: models.Memory{ID: "cold", UpdatedAt: now, AccessCount: 0}, Score: 0.02},
+		{Memory: models.Memory{ID: "hot", UpdatedAt: now, AccessCount: 80}, Score: 0.02},
+	}
+	got := ApplyRankingSignals(items, now, DefaultRankingWeights())
+	if got[0].Memory.ID != "hot" || got[0].Score <= got[1].Score {
+		t.Fatalf("expected frequently accessed item first, got %+v", got)
+	}
+}

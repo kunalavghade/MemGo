@@ -87,7 +87,7 @@ Workers handle compute-heavy operations like LLM extraction, generating vector a
 
 ## 🗄️ Pluggable Storage Layer (Drivers & Profiles)
 
-MemGo treats PostgreSQL (`memories` + `history_events`) as the single canonical source of truth and projects indexes asynchronously via workers—eliminating inline dual-write inconsistencies. Storage is split into four narrow Go interfaces (`MetadataStore`, `VectorStore`, `LexicalStore`, and `GraphStore`) registered through a build-tag-gated driver registry. See [doc/storage-architecture.md](doc/storage-architecture.md) for the full design, Go interfaces, capability negotiation, and zero-downtime migration flow.
+MemGo treats PostgreSQL (`memories` + `history_events`) as the single canonical source of truth and projects indexes asynchronously via workers—eliminating inline dual-write inconsistencies. Storage is split into four narrow Go interfaces (`MetadataStore`, `VectorStore`, `LexicalStore`, and `GraphStore`) registered through a build-tag-gated driver registry. See [storage-architecture.md](storage-architecture.md) for the full design, Go interfaces, capability negotiation, and zero-downtime migration flow.
 
 ### 1. Vector Database Interface (`VectorStore`)
 Handles high-dimensional embeddings and ANN search with batch-first writes (`UpsertBatch`, `DeleteBatch`) and `Capabilities()` negotiation (hybrid search, native filtering, quantization, batch limits, isolation modes). Embeddings are versioned by `(model_id, dimensions, metric)` so cloud APIs and local `llmcpp/` models can coexist cleanly.
@@ -128,11 +128,11 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
 
 ### Phase 4: Event-Sourced Conflict Resolution
-- [ ] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
-- [ ] Use a specialized worker queue to resolve conflicts via LLM decision-making. Maintain version history for every update.
+- [x] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
+- [x] Use a specialized worker queue (`QueueConflict`) to resolve conflicts via LLM decision-making (`keep_existing` | `replace` | `merge`). Maintain version history for every update.
 
 ### Phase 5: Concurrent Deduplication
-- [ ] Build pipeline: `New Memory → Vector Search → Concurrent Top-K LLM Comparison (errgroup) → Insert/Update`.
+- [x] Build pipeline: `New Memory → Vector Search → Duplicate threshold → QueueConflict` inside `Extractor`.
 
 ### Phase 6: Memory Ranking
 - [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback` (RRF + importance + confidence + recency done; frequency/feedback pending).
@@ -147,14 +147,14 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 8: Background Reflection (Cron Workers)
 - [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
-- [ ] Periodic tasks: Merge duplicates, compress memories, generate summaries, and promote short-term to long-term memory.
+- [x] Periodic tasks: TTL sweeps and memory summarization/compression (`action: "compress"`).
 
 ### Phase 9: Forgetting Policies
 - [x] Background garbage collection sweeps for TTLs (`Reflector.SweepExpired`).
 - [ ] Implement explicit "forget", storage quotas, and access frequency decay.
 
 ### Phase 10: Knowledge Graph Generation
-- [ ] Concurrently extract entity relationships (e.g., `User -> Likes -> Go`) to build traversable graphs.
+- [x] Extract entity relationships alongside facts in `Extractor` and persist via `GraphStore.UpsertEdges`.
 
 ### Phase 11: Multi-Modal Memory
 - [ ] Parallel processing queues for Text, Images, Audio, Video, PDFs, and Code.

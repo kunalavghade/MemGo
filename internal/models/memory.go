@@ -67,6 +67,7 @@ type Memory struct {
 	Content     string         `json:"content"`
 	Importance  float64        `json:"importance"`
 	Confidence  float64        `json:"confidence"`
+	AccessCount int64          `json:"access_count,omitempty"`
 	Metadata    map[string]any `json:"metadata,omitempty"`
 	Version     int64          `json:"version"`
 	LastEventID int64          `json:"last_event_id"`

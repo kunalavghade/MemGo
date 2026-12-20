@@ -38,6 +38,7 @@ type Config struct {
 	Neo4jDatabase       string
 	Neo4jUsername       string
 	Neo4jPassword       string
+	EmbeddingProvider   string
 	EmbeddingURL        string
 	EmbeddingModel      string
 	ChatModel           string
@@ -82,6 +83,7 @@ func LoadFromEnv() (Config, error) {
 		Neo4jDatabase:      os.Getenv("NEO4J_DATABASE"),
 		Neo4jUsername:      os.Getenv("NEO4J_USER"),
 		Neo4jPassword:      os.Getenv("NEO4J_PASSWORD"),
+		EmbeddingProvider:  os.Getenv("MEMGO_EMBEDDING_PROVIDER"),
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
 		ChatModel:          os.Getenv("MEMGO_CHAT_MODEL"),
@@ -247,6 +249,9 @@ func (c Config) Validate() error {
 	}
 	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
 		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))
+	}
+	if c.EmbeddingProvider != "" && c.EmbeddingModel == "" {
+		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_PROVIDER is set"))
 	}
 	if c.EmbeddingDimensions < 0 {
 		errs = append(errs, errors.New("MEMGO_EMBEDDING_DIMENSIONS must not be negative"))

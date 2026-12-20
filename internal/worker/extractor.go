@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,8 +21,10 @@ import (
 const (
 	defaultMaxExtractedFacts = 20
 	defaultDedupThreshold    = 0.85
-	extractionSystemPrompt   = "Extract durable facts about the user or project as a JSON array of objects with keys memory_type (profile|preference|skill|semantic|episodic), content (string), and importance (0..1). Return only JSON."
+	extractionSystemPrompt   = "Extract durable facts and optional relations as JSON: {\"facts\":[{\"memory_type\":\"profile|preference|skill|semantic|episodic\",\"content\":\"...\",\"importance\":0.8}],\"relations\":[{\"from_index\":0,\"to_index\":1,\"relation_type\":\"RELATED_TO\"}]}. Return only JSON."
 )
+
+var validRelationPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 type LLMCompleter interface {
 	Complete(ctx context.Context, messages []llmcpp.ChatMessage) (string, error)
@@ -30,6 +33,7 @@ type LLMCompleter interface {
 type ExtractorDeps struct {
 	Completer      LLMCompleter
 	Metadata       storage.MetadataStore
+	Graph          storage.GraphStore
 	History        *history.Service
 	Matching       *matching.Service
 	Embedder       Embedder
@@ -64,6 +68,17 @@ type extractedFact struct {
 	Importance float64 `json:"importance"`
 }
 
+type extractedRelation struct {
+	FromIndex    int    `json:"from_index"`
+	ToIndex      int    `json:"to_index"`
+	RelationType string `json:"relation_type"`
+}
+
+type extractionBundle struct {
+	Facts     []extractedFact     `json:"facts"`
+	Relations []extractedRelation `json:"relations"`
+}
+
 func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 	tenantID, _ := task.Payload["tenant_id"].(string)
 	text, _ := task.Payload["text"].(string)
@@ -84,11 +99,12 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 		return fmt.Errorf("calling extraction llm for task %s: %w", task.ID, err)
 	}
 
-	facts, err := parseExtractedFacts(raw, e.deps.MaxFacts)
+	facts, relations, err := parseExtractionBundle(raw, e.deps.MaxFacts)
 	if err != nil {
 		return fmt.Errorf("parsing extraction output for task %s: %w", task.ID, err)
 	}
 
+	resolvedIDs := make([]string, len(facts))
 	for idx, fact := range facts {
 		memType := normalizeMemoryType(fact.MemoryType)
 		duplicateID, err := e.findDuplicate(ctx, tenantID, memType, fact.Content)
@@ -96,6 +112,7 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 			return fmt.Errorf("checking duplicate for extracted fact %d: %w", idx, err)
 		}
 		if duplicateID != "" && e.deps.Matching != nil {
+			resolvedIDs[idx] = duplicateID
 			_, err := e.deps.Matching.Enqueue(ctx, models.Task{
 				ID:        hashUUID(fmt.Sprintf("conflict:%s:%d", task.ID, idx)),
 				QueueName: models.QueueConflict,
@@ -112,6 +129,7 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 		}
 
 		memoryID := deterministicMemoryID(task.ID, idx)
+		resolvedIDs[idx] = memoryID
 		event, err := e.deps.History.Append(ctx, history.AppendRequest{
 			MemoryID:        memoryID,
 			TenantID:        tenantID,
@@ -163,6 +181,34 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 			})
 			if err != nil {
 				return fmt.Errorf("enqueueing index task for extracted memory %s: %w", memoryID, err)
+			}
+		}
+	}
+
+	if e.deps.Graph != nil && len(relations) > 0 {
+		edges := make([]models.Edge, 0, len(relations))
+		for _, rel := range relations {
+			if rel.FromIndex < 0 || rel.FromIndex >= len(resolvedIDs) || rel.ToIndex < 0 || rel.ToIndex >= len(resolvedIDs) {
+				continue
+			}
+			if rel.FromIndex == rel.ToIndex {
+				continue
+			}
+			srcID := resolvedIDs[rel.FromIndex]
+			dstID := resolvedIDs[rel.ToIndex]
+			relType := strings.ToUpper(strings.TrimSpace(rel.RelationType))
+			if srcID == "" || dstID == "" || !validRelationPattern.MatchString(relType) {
+				continue
+			}
+			edges = append(edges, models.Edge{
+				MemoryID:        srcID,
+				RelatedMemoryID: dstID,
+				RelationType:    relType,
+			})
+		}
+		if len(edges) > 0 {
+			if err := e.deps.Graph.UpsertEdges(ctx, tenantID, edges); err != nil {
+				return fmt.Errorf("upserting extracted edges: %w", err)
 			}
 		}
 	}
@@ -228,13 +274,23 @@ func (e *Extractor) findDuplicate(ctx context.Context, tenantID string, memType 
 	return hits[0].MemoryID, nil
 }
 
-func parseExtractedFacts(raw string, maxFacts int) ([]extractedFact, error) {
+func parseExtractionBundle(raw string, maxFacts int) ([]extractedFact, []extractedRelation, error) {
 	cleaned := stripCodeFence(strings.TrimSpace(raw))
-	var parsed []extractedFact
-	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
-		return nil, fmt.Errorf("invalid json facts: %w", err)
+	if strings.HasPrefix(cleaned, "[") {
+		var parsed []extractedFact
+		if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+			return nil, nil, fmt.Errorf("invalid json facts: %w", err)
+		}
+		return filterFacts(parsed, maxFacts), nil, nil
 	}
+	var bundle extractionBundle
+	if err := json.Unmarshal([]byte(cleaned), &bundle); err != nil {
+		return nil, nil, fmt.Errorf("invalid json extraction bundle: %w", err)
+	}
+	return filterFacts(bundle.Facts, maxFacts), bundle.Relations, nil
+}
 
+func filterFacts(parsed []extractedFact, maxFacts int) []extractedFact {
 	facts := make([]extractedFact, 0, min(len(parsed), maxFacts))
 	for _, fact := range parsed {
 		fact.Content = strings.TrimSpace(fact.Content)
@@ -246,7 +302,7 @@ func parseExtractedFacts(raw string, maxFacts int) ([]extractedFact, error) {
 			break
 		}
 	}
-	return facts, nil
+	return facts
 }
 
 func stripCodeFence(s string) string {
