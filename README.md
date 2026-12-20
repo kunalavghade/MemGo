@@ -116,7 +116,7 @@ Measured with `go test -bench=. -benchmem -benchtime=500ms` on **Apple M4 Pro**:
 | Layer | Built-in Default | Pluggable Drivers (Build Tag) | Live Container Verified |
 | :--- | :--- | :--- | :---: |
 | **Canonical DB & Queues** | PostgreSQL (`pgx/v5`) | — | Yes |
-| **Vector Store** | `pgvector` (HNSW) | `chromadb`, `qdrant` (`int8`), `milvus` | `pgvector`, `chromadb`, `qdrant` |
+| **Vector Store** | `pgvector` (HNSW) | `chromadb`, `qdrant` (`int8`), `milvus`, `pinecone`, `weaviate` | `pgvector`, `chromadb`, `qdrant` |
 | **Lexical Store** | PostgreSQL `tsvector` | — | Yes |
 | **Graph Store** | PostgreSQL `memory_links` (CTE) | `neo4j` (Query API v2) | `postgres_links`, `neo4j` |
 | **Embeddings / LLM** | — | `internal/llm/` (`openai`, `llamacpp`, `ollama`, `gemini`, `cohere`, `huggingface`) | Unit-tested |

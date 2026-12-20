@@ -18,7 +18,7 @@ fmt:
 
 vet:
 	go vet ./...
-	go vet -tags chromadb,qdrant,milvus,neo4j ./...
+	go vet -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate ./...
 
 test:
 	go test -race -count=1 ./...
@@ -51,7 +51,7 @@ build:
 	go build -o bin/memgo ./cmd/memgo
 
 build-all:
-	go build -tags chromadb,qdrant,milvus,neo4j -o bin/memgo ./cmd/memgo
+	go build -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate -o bin/memgo ./cmd/memgo
 
 run:
 	./scripts/start.sh $(MODE)

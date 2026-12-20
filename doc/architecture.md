@@ -139,7 +139,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Redis/Dragonfly caching layer or in-memory LRU cache for instantly retrieving top-ranked memories.
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
-- [x] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `ChromaDB` done; `Milvus`, `Pinecone`, `Weaviate` pending), `LexicalStore`, and `GraphStore` Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
+- [x] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `ChromaDB`, `Milvus`, `Pinecone`, `Weaviate`), `LexicalStore`, and `GraphStore` (`postgres_links`, `Neo4j`) Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
 - [x] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
 - [x] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill support (`BackfillTenant`).
 - [x] Scatter-gather in the Frontend service with per-store timeouts and `degraded_stores` partial responses across Vector, Lexical, and Graph stores.

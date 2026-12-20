@@ -32,7 +32,7 @@ jobs:
       - name: Vet
         run: |
           go vet ./...
-          go vet -tags chromadb,qdrant,milvus,neo4j ./...
+          go vet -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate ./...
       - name: Unit tests
         run: go test -race -count=1 ./...
       - name: Integration tests
@@ -42,7 +42,7 @@ jobs:
       - name: Build binaries
         run: |
           go build -o /tmp/memgo ./cmd/memgo
-          go build -tags chromadb,qdrant,milvus,neo4j -o /tmp/memgo-all ./cmd/memgo
+          go build -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate -o /tmp/memgo-all ./cmd/memgo
 
   helm:
     runs-on: ubuntu-latest

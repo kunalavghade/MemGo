@@ -33,6 +33,11 @@ type Config struct {
 	QdrantQuantization  string
 	MilvusURL           string
 	MilvusToken         string
+	PineconeURL         string
+	PineconeAPIKey      string
+	WeaviateURL         string
+	WeaviateAPIKey      string
+	WeaviateClass       string
 	GraphProvider       string
 	Neo4jURL            string
 	Neo4jDatabase       string
@@ -78,6 +83,11 @@ func LoadFromEnv() (Config, error) {
 		QdrantQuantization: os.Getenv("QDRANT_QUANTIZATION"),
 		MilvusURL:          os.Getenv("MILVUS_URL"),
 		MilvusToken:        os.Getenv("MILVUS_TOKEN"),
+		PineconeURL:        os.Getenv("PINECONE_URL"),
+		PineconeAPIKey:     os.Getenv("PINECONE_API_KEY"),
+		WeaviateURL:        os.Getenv("WEAVIATE_URL"),
+		WeaviateAPIKey:     os.Getenv("WEAVIATE_API_KEY"),
+		WeaviateClass:      os.Getenv("WEAVIATE_CLASS"),
 		GraphProvider:      os.Getenv("GRAPH_STORE_PROVIDER"),
 		Neo4jURL:           os.Getenv("NEO4J_URL"),
 		Neo4jDatabase:      os.Getenv("NEO4J_DATABASE"),
@@ -243,6 +253,12 @@ func (c Config) Validate() error {
 	}
 	if c.VectorProvider == "milvus" && c.MilvusURL == "" {
 		errs = append(errs, errors.New("MILVUS_URL is required when VECTOR_STORE_PROVIDER=milvus"))
+	}
+	if c.VectorProvider == "pinecone" && c.PineconeURL == "" {
+		errs = append(errs, errors.New("PINECONE_URL is required when VECTOR_STORE_PROVIDER=pinecone"))
+	}
+	if c.VectorProvider == "weaviate" && c.WeaviateURL == "" {
+		errs = append(errs, errors.New("WEAVIATE_URL is required when VECTOR_STORE_PROVIDER=weaviate"))
 	}
 	if c.GraphProvider == "neo4j" && c.Neo4jURL == "" {
 		errs = append(errs, errors.New("NEO4J_URL is required when GRAPH_STORE_PROVIDER=neo4j"))

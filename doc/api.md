@@ -98,6 +98,11 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `QDRANT_QUANTIZATION` | empty | Set `int8` for scalar quantization |
 | `MILVUS_URL` | empty | Required when `VECTOR_STORE_PROVIDER=milvus` (`-tags milvus`) |
 | `MILVUS_TOKEN` | empty | Optional Bearer token |
+| `PINECONE_URL` | empty | Required when `VECTOR_STORE_PROVIDER=pinecone` (`-tags pinecone`) |
+| `PINECONE_API_KEY` | empty | Optional `Api-Key` header |
+| `WEAVIATE_URL` | empty | Required when `VECTOR_STORE_PROVIDER=weaviate` (`-tags weaviate`) |
+| `WEAVIATE_API_KEY` | empty | Optional Bearer token |
+| `WEAVIATE_CLASS` | `MemGoMemory` | Weaviate class name |
 | `GRAPH_STORE_PROVIDER` | `postgres_links` (when DB set) | `postgres_links`, `neo4j` (`-tags neo4j`) |
 | `NEO4J_URL` | empty | Required when `GRAPH_STORE_PROVIDER=neo4j` |
 | `NEO4J_DATABASE` | `neo4j` | Neo4j database name |

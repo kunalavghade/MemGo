@@ -492,6 +492,17 @@ func vectorDriverConfig(cfg config.Config) map[string]any {
 			"url":   cfg.MilvusURL,
 			"token": cfg.MilvusToken,
 		}
+	case "pinecone":
+		return map[string]any{
+			"url":     cfg.PineconeURL,
+			"api_key": cfg.PineconeAPIKey,
+		}
+	case "weaviate":
+		return map[string]any{
+			"url":     cfg.WeaviateURL,
+			"api_key": cfg.WeaviateAPIKey,
+			"class":   cfg.WeaviateClass,
+		}
 	default:
 		return map[string]any{}
 	}
