@@ -1,0 +1,42 @@
+{{- if .Values.llm.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "memgo.fullname" . }}-llm
+  labels:
+    {{- include "memgo.labels" . | nindent 4 }}
+    app.kubernetes.io/component: llm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "memgo.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: llm
+  template:
+    metadata:
+      labels:
+        {{- include "memgo.labels" . | nindent 8 }}
+        app.kubernetes.io/component: llm
+    spec:
+      containers:
+        - name: llama-server
+          image: "{{ .Values.llm.image.repository }}:{{ .Values.llm.image.tag }}"
+          imagePullPolicy: {{ .Values.llm.image.pullPolicy }}
+          args:
+            - "--embeddings"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "{{ .Values.llm.port }}"
+            - "-m"
+            - "/models/{{ .Values.llm.model }}"
+            {{- range .Values.llm.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.llm.port }}
+          resources:
+            {{- toYaml .Values.llm.resources | nindent 12 }}
+{{- end }}

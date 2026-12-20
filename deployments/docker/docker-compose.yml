@@ -19,15 +19,97 @@ services:
     build:
       context: ../..
       dockerfile: deployments/docker/Dockerfile
+      args:
+        BUILD_TAGS: "${MEMGO_BUILD_TAGS:-chromadb,qdrant,milvus,neo4j}"
     command: ["start", "--role=all"]
     ports:
-      - "8080:8080"
+      - "${MEMGO_PORT:-8080}:8080"
     environment:
       DATABASE_URL: postgres://memgo:memgo_dev_password@postgres:5432/memgo?sslmode=disable
       MEMGO_HTTP_ADDR: ":8080"
+      VECTOR_STORE_PROVIDER: "${VECTOR_STORE_PROVIDER:-pgvector}"
+      CHROMADB_URL: "${CHROMADB_URL:-http://chromadb:8000}"
+      QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+      MILVUS_URL: "${MILVUS_URL:-http://milvus:19530}"
+      GRAPH_STORE_PROVIDER: "${GRAPH_STORE_PROVIDER:-postgres_links}"
+      NEO4J_URL: "${NEO4J_URL:-http://neo4j:7474}"
+      NEO4J_USER: "${NEO4J_USER:-neo4j}"
+      NEO4J_PASSWORD: "${NEO4J_PASSWORD:-memgo_dev_password}"
+      MEMGO_EMBEDDING_PROVIDER: "${MEMGO_EMBEDDING_PROVIDER:-}"
+      MEMGO_EMBEDDING_URL: "${MEMGO_EMBEDDING_URL:-}"
+      MEMGO_EMBEDDING_MODEL: "${MEMGO_EMBEDDING_MODEL:-}"
+      MEMGO_CHAT_MODEL: "${MEMGO_CHAT_MODEL:-}"
+      MEMGO_EMBEDDING_DIMENSIONS: "${MEMGO_EMBEDDING_DIMENSIONS:-0}"
+      MEMGO_API_KEY: "${MEMGO_API_KEY:-}"
+      MEMGO_RATE_LIMIT_RPS: "${MEMGO_RATE_LIMIT_RPS:-0}"
     depends_on:
       postgres:
         condition: service_healthy
 
+  ollama:
+    profiles: ["ollama", "all"]
+    image: ollama/ollama:latest
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  ollama-init:
+    profiles: ["ollama", "all"]
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      EMBED_MODEL: "${MEMGO_EMBEDDING_MODEL:-nomic-embed-text}"
+      CHAT_MODEL: "${MEMGO_CHAT_MODEL:-qwen2.5:1.5b}"
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$EMBED_MODEL\" && ollama pull \"$CHAT_MODEL\""]
+    restart: "no"
+
+  llamacpp:
+    profiles: ["llamacpp", "all"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    ports:
+      - "${LLAMA_PORT:-8081}:8080"
+    volumes:
+      - llamacpp_cache:/root/.cache/llama.cpp
+    command:
+      - "-hf"
+      - "${LLAMA_HF_MODEL:-nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0}"
+      - "--embeddings"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+
+  chromadb:
+    profiles: ["chromadb", "all"]
+    image: chromadb/chroma:latest
+    ports:
+      - "${CHROMADB_PORT:-8000}:8000"
+
+  qdrant:
+    profiles: ["qdrant", "all"]
+    image: qdrant/qdrant:latest
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+
+  neo4j:
+    profiles: ["neo4j", "all"]
+    image: neo4j:5
+    environment:
+      NEO4J_AUTH: neo4j/memgo_dev_password
+    ports:
+      - "${NEO4J_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+
 volumes:
   pgdata:
+  ollama_data:
+  llamacpp_cache:

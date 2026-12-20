@@ -36,4 +36,21 @@ env:
   VECTOR_STORE_PROVIDER: pgvector
   GRAPH_STORE_PROVIDER: postgres_links
 
+llm:
+  enabled: false
+  image:
+    repository: ghcr.io/ggml-org/llama.cpp
+    tag: server
+    pullPolicy: IfNotPresent
+  port: 8080
+  model: nomic-embed-text-v1.5.Q8_0.gguf
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+
 secretRefName: memgo-secrets

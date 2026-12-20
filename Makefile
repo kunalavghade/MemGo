@@ -1,6 +1,7 @@
-.PHONY: fmt vet test test-integration test-smoke smoke-up smoke-down build build-all helm-lint compose-up compose-down run run-full e2e e2e-bench simulate llm-up
+.PHONY: fmt vet test test-all test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up
 
 MODE ?= memory
+PROFILE ?= ollama
 BASE_URL ?= http://localhost:8080
 CONCURRENCY ?= 16
 REQUESTS ?= 400
@@ -21,6 +22,12 @@ vet:
 
 test:
 	go test -race -count=1 ./...
+
+test-all: vet test helm-lint helm-template
+	python3 -m unittest discover -s pkg/sdk-python -v
+	node --test pkg/sdk-ts/index.test.ts
+
+test-docker: e2e simulate e2e-bench
 
 test-integration:
 	DATABASE_URL=$${DATABASE_URL:-postgres://memgo:memgo_dev_password@localhost:5432/memgo?sslmode=disable} go test -tags integration -race -count=1 -v ./internal/storage/postgres
@@ -72,8 +79,33 @@ llm-up:
 helm-lint:
 	helm lint deployments/helm/memgo
 
+helm-template:
+	helm template memgo deployments/helm/memgo --set llm.enabled=true --set worker.autoscaling.enabled=true
+
 compose-up:
 	POSTGRES_PORT=$(POSTGRES_PORT) docker compose -f deployments/docker/docker-compose.yml up -d --wait postgres
 
+compose-profile:
+	POSTGRES_PORT=$(POSTGRES_PORT) docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) up -d --build
+
 compose-down:
-	docker compose -f deployments/docker/docker-compose.yml down
+	docker compose -f deployments/docker/docker-compose.yml --profile all down
+
+stack-up:
+	POSTGRES_PORT=$(POSTGRES_PORT) \
+	MEMGO_EMBEDDING_PROVIDER=$(if $(filter llamacpp,$(PROFILE)),llamacpp,ollama) \
+	MEMGO_EMBEDDING_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp:8080,http://ollama:11434) \
+	MEMGO_EMBEDDING_MODEL=$(MEMGO_EMBEDDING_MODEL) \
+	MEMGO_CHAT_MODEL=$(MEMGO_CHAT_MODEL) \
+	MEMGO_EMBEDDING_DIMENSIONS=$(MEMGO_EMBEDDING_DIMENSIONS) \
+	docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) up -d --build
+	until curl -sf $(BASE_URL)/healthz >/dev/null; do sleep 1; done
+
+stack-down:
+	docker compose -f deployments/docker/docker-compose.yml --profile all down
+
+stack-ps:
+	docker compose -f deployments/docker/docker-compose.yml --profile all ps
+
+stack-logs:
+	docker compose -f deployments/docker/docker-compose.yml --profile all logs -f --tail=100
