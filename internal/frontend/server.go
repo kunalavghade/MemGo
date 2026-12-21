@@ -44,6 +44,10 @@ type AccessRecorder interface {
 	RecordAccess(ctx context.Context, tenantID string, memoryIDs []string) error
 }
 
+type TenantWiper interface {
+	WipeTenant(ctx context.Context, tenantID string) (int64, error)
+}
+
 type Dependencies struct {
 	Metadata       storage.MetadataStore
 	Vector         storage.VectorStore
@@ -118,6 +122,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/memories/{id}/links", s.handleAddMemoryLink)
 	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
+	s.mux.HandleFunc("DELETE /v1/tenants/{tenant_id}", s.handleWipeTenant)
 	s.mux.HandleFunc("POST /v1/memories/extract", s.handleExtractAsync)
 	s.mux.HandleFunc("POST /v1/memories/search", s.handleSearch)
 }
@@ -530,6 +535,33 @@ func (s *Server) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
 		EventID:     event.EventID,
 		TaskID:      taskID,
 		SyncMatched: syncMatched,
+	})
+}
+
+func (s *Server) handleWipeTenant(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.PathValue("tenant_id")
+	headerTenant := r.Header.Get(headerTenantID)
+	if tenantID == "" {
+		writeError(w, http.StatusBadRequest, "tenant_id is required")
+		return
+	}
+	if headerTenant != "" && headerTenant != tenantID {
+		writeError(w, http.StatusForbidden, "tenant mismatch")
+		return
+	}
+	wiper, ok := s.deps.Metadata.(TenantWiper)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "tenant wipe is not supported")
+		return
+	}
+	deleted, err := wiper.WipeTenant(r.Context(), tenantID)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tenant_id": tenantID,
+		"deleted":   deleted,
 	})
 }
 

@@ -149,6 +149,32 @@ func (s *Store) RecordAccess(ctx context.Context, tenantID string, memoryIDs []s
 	return nil
 }
 
+func (s *Store) WipeTenant(ctx context.Context, tenantID string) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("starting tenant wipe %s: %w", tenantID, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `DELETE FROM memories WHERE tenant_id = $1`, tenantID)
+	if err != nil {
+		return 0, fmt.Errorf("deleting memories for tenant %s: %w", tenantID, err)
+	}
+	for _, query := range []string{
+		`DELETE FROM history_events WHERE tenant_id = $1`,
+		`DELETE FROM memory_links WHERE tenant_id = $1`,
+		`DELETE FROM projection_checkpoints WHERE tenant_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, query, tenantID); err != nil {
+			return 0, fmt.Errorf("wiping tenant %s: %w", tenantID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("committing tenant wipe %s: %w", tenantID, err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (s *Store) FilterIDs(ctx context.Context, tenantID string, filter map[string]any, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 100

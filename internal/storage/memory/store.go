@@ -120,6 +120,42 @@ func (s *Store) RecordAccess(_ context.Context, tenantID string, memoryIDs []str
 	return nil
 }
 
+func (s *Store) WipeTenant(_ context.Context, tenantID string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var deleted int64
+	prefix := tenantID + "\x00"
+	for k := range s.memories {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.memories, k)
+			deleted++
+		}
+	}
+	for k := range s.vectors {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.vectors, k)
+		}
+	}
+	for k := range s.docs {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.docs, k)
+		}
+	}
+	for k := range s.edges {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.edges, k)
+		}
+	}
+	kept := s.events[:0]
+	for _, ev := range s.events {
+		if ev.TenantID != tenantID {
+			kept = append(kept, ev)
+		}
+	}
+	s.events = kept
+	return deleted, nil
+}
+
 func (s *Store) FilterIDs(_ context.Context, tenantID string, _ map[string]any, limit int) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

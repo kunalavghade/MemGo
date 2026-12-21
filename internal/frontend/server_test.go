@@ -522,3 +522,35 @@ func TestServerSearchIncrementsAccessCount(t *testing.T) {
 		t.Fatalf("expected access_count=1, got %+v err=%v", got, err)
 	}
 }
+
+func TestServerWipeTenant(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	_, _ = store.Create(ctx, models.Memory{ID: "m-1", TenantID: "t-wipe", MemoryType: models.MemoryTypeSemantic, Content: "secret", Version: 1})
+	_, _ = store.Create(ctx, models.Memory{ID: "m-2", TenantID: "t-keep", MemoryType: models.MemoryTypeSemantic, Content: "keep", Version: 1})
+
+	srv := frontend.NewServer(frontend.Dependencies{Metadata: store})
+
+	mismatchReq := httptest.NewRequest(http.MethodDelete, "/v1/tenants/t-wipe", nil)
+	mismatchReq.Header.Set("X-Tenant-ID", "t-keep")
+	mismatchRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(mismatchRec, mismatchReq)
+	if mismatchRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on tenant mismatch, got %d", mismatchRec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/v1/tenants/t-wipe", nil)
+	req.Header.Set("X-Tenant-ID", "t-wipe")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wipe status %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	if _, err := store.GetByID(ctx, "t-wipe", "m-1"); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("expected t-wipe memory deleted, got err=%v", err)
+	}
+	if _, err := store.GetByID(ctx, "t-keep", "m-2"); err != nil {
+		t.Fatalf("expected t-keep memory preserved, got err=%v", err)
+	}
+}
