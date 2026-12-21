@@ -1,0 +1,186 @@
+import argparse
+import json
+import os
+import sys
+import uuid
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List
+
+from eval_common import (
+    BenchClient,
+    answer_hit,
+    default_base_url,
+    latency_summary,
+    session_recall_and_rr,
+    write_report,
+)
+
+CATEGORY_NAMES = {
+    1: "multi-hop",
+    2: "temporal",
+    3: "open-domain",
+    4: "single-hop",
+    5: "adversarial",
+}
+
+DEFAULT_DATA = Path(__file__).resolve().parent / "data" / "locomo10.json"
+DEFAULT_REPORTS = Path(__file__).resolve().parent / "reports"
+
+
+def iter_sessions(conversation: Dict[str, Any]) -> List[Dict[str, Any]]:
+    sessions = []
+    for key, val in conversation.items():
+        if not key.startswith("session_") or not isinstance(val, list):
+            continue
+        date_key = key + "_date_time"
+        sessions.append({
+            "session_key": key,
+            "date_time": conversation.get(date_key, ""),
+            "turns": val,
+        })
+    sessions.sort(key=lambda s: int(s["session_key"].split("_")[1]) if s["session_key"].split("_")[1].isdigit() else 0)
+    return sessions
+
+
+def run_benchmark(args: argparse.Namespace) -> int:
+    data_path = Path(args.data)
+    if not data_path.exists():
+        print(f"Dataset not found at {data_path}. Run: python3 benchmarks/download.py --dataset locomo", file=sys.stderr)
+        return 1
+
+    samples = json.loads(data_path.read_text(encoding="utf-8"))
+    if args.max_samples > 0:
+        samples = samples[: args.max_samples]
+
+    client = BenchClient(args.base_url, api_key=os.environ.get("MEMGO_API_KEY", ""))
+    ingest_lats: List[float] = []
+    search_lats: List[float] = []
+    cat_stats: Dict[str, Dict[str, float]] = defaultdict(lambda: {"count": 0, "recall": 0.0, "rr": 0.0, "ans_hit": 0.0})
+    misses: List[Dict[str, Any]] = []
+    total_q = 0
+    total_recall = 0.0
+    total_rr = 0.0
+    total_hit = 0.0
+
+    for sample_idx, sample in enumerate(samples, start=1):
+        tenant_id = str(uuid.uuid4())
+        conversation = sample.get("conversation", {})
+        sessions = iter_sessions(conversation)
+        last_event_id = 0
+
+        try:
+            for session in sessions:
+                date_prefix = f"[{session['date_time']}] " if session["date_time"] else ""
+                for turn in session["turns"]:
+                    speaker = turn.get("speaker", "Speaker")
+                    text = str(turn.get("text", "")).strip()
+                    if not text:
+                        continue
+                    dia_id = str(turn.get("dia_id", ""))
+                    content = f"{date_prefix}{speaker}: {text}"
+                    ms, resp = client.create_memory(
+                        tenant_id=tenant_id,
+                        content=content,
+                        memory_type="episodic",
+                        metadata={"session": session["session_key"], "dia_id": dia_id},
+                    )
+                    ingest_lats.append(ms)
+                    last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
+
+            qa_list = sample.get("qa", [])
+            if args.max_qa > 0:
+                qa_list = qa_list[: args.max_qa]
+
+            for qa in qa_list:
+                question = str(qa.get("question", "")).strip()
+                answer = qa.get("answer", "")
+                evidence = [str(e) for e in qa.get("evidence", []) if e]
+                cat_raw = qa.get("category", 0)
+                category = CATEGORY_NAMES.get(cat_raw, str(cat_raw))
+                if not question:
+                    continue
+
+                ms, resp = client.search(
+                    tenant_id=tenant_id,
+                    query=question,
+                    limit=args.top_k,
+                    consistency=args.consistency,
+                    min_event_id=last_event_id if args.consistency in ("session", "strong") else 0,
+                )
+                search_lats.append(ms)
+
+                items = resp.get("items", [])
+                retrieved_texts = [it["memory"]["content"] for it in items]
+                retrieved_dias = [str((it["memory"].get("metadata") or {}).get("dia_id", "")) for it in items]
+
+                recall, rr = session_recall_and_rr(evidence, retrieved_dias)
+                hit = 1.0 if answer_hit(answer, retrieved_texts) else 0.0
+
+                total_q += 1
+                total_recall += recall
+                total_rr += rr
+                total_hit += hit
+                bucket = cat_stats[category]
+                bucket["count"] += 1
+                bucket["recall"] += recall
+                bucket["rr"] += rr
+                bucket["ans_hit"] += hit
+
+                if hit == 0.0 and recall == 0.0:
+                    misses.append({"category": category, "question": question, "answer": str(answer)})
+        finally:
+            if not args.keep_data:
+                client.wipe_tenant(tenant_id)
+
+        print(f"[sample {sample_idx}/{len(samples)}] evaluated tenant={tenant_id[:8]} total_q={total_q}")
+
+    if total_q == 0:
+        print("No questions evaluated.", file=sys.stderr)
+        return 1
+
+    by_category = {
+        cat: {
+            "count": row["count"],
+            "recall_at_k": row["recall"] / row["count"],
+            "mrr": row["rr"] / row["count"],
+            "answer_hit_at_k": row["ans_hit"] / row["count"],
+        }
+        for cat, row in cat_stats.items()
+    }
+    summary = {
+        "dataset": "LoCoMo",
+        "base_url": args.base_url,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "questions_evaluated": total_q,
+        "top_k": args.top_k,
+        "consistency": args.consistency,
+        "recall_at_k": total_recall / total_q,
+        "mrr": total_rr / total_q,
+        "answer_hit_at_k": total_hit / total_q,
+        "ingest_latency": latency_summary(ingest_lats),
+        "search_latency": latency_summary(search_lats),
+    }
+
+    json_path, md_path, html_path = write_report(Path(args.report_dir), "locomo", summary, by_category, misses)
+    print(f"LoCoMo done: Recall@{args.top_k}={summary['recall_at_k']:.4f} MRR={summary['mrr']:.4f} AnswerHit@{args.top_k}={summary['answer_hit_at_k']:.4f}")
+    print(f"Reports: {html_path} | {md_path} | {json_path}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run LoCoMo benchmark against MemGo.")
+    parser.add_argument("--base-url", default=default_base_url())
+    parser.add_argument("--data", default=str(DEFAULT_DATA))
+    parser.add_argument("--report-dir", default=str(DEFAULT_REPORTS))
+    parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument("--max-samples", type=int, default=1)
+    parser.add_argument("--max-qa", type=int, default=0)
+    parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="eventual")
+    parser.add_argument("--keep-data", action="store_true")
+    return run_benchmark(parser.parse_args())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

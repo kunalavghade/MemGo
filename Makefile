@@ -1,4 +1,4 @@
-.PHONY: fmt vet test test-all test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up
+.PHONY: fmt vet test test-all test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up bench-download bench-locomo bench-longmemeval
 
 MODE ?= memory
 PROFILE ?= ollama
@@ -75,6 +75,15 @@ simulate:
 
 llm-up:
 	./scripts/setup-llm.sh
+
+bench-download:
+	python3 benchmarks/download.py --dataset all
+
+bench-locomo:
+	python3 benchmarks/run_locomo.py --base-url $(BASE_URL) --max-samples 2 --top-k 10
+
+bench-longmemeval:
+	python3 benchmarks/run_longmemeval.py --base-url $(BASE_URL) --max-questions 20 --top-k 10
 
 helm-lint:
 	helm lint deployments/helm/memgo

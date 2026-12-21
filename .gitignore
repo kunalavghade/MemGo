@@ -8,3 +8,5 @@ coverage.txt
 .DS_Store
 llmcpp/models/
 *.gguf
+benchmarks/data/
+benchmarks/reports/
