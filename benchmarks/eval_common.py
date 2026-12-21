@@ -122,6 +122,41 @@ def session_recall_and_rr(gold_ids: Iterable[str], retrieved_ids: List[str]) -> 
     return recall, rr
 
 
+def split_evidence_ids(raw_evidence: Iterable[Any]) -> List[str]:
+    ids: List[str] = []
+    for item in raw_evidence:
+        for part in str(item).split(";"):
+            cleaned = part.strip()
+            if cleaned:
+                ids.append(cleaned)
+    return ids
+
+
+def stratified_sample(entries: List[Dict[str, Any]], key: str, limit: int) -> List[Dict[str, Any]]:
+    if limit <= 0 or limit >= len(entries):
+        return list(entries)
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in entries:
+        bucket = str(entry.get(key, "unknown"))
+        buckets.setdefault(bucket, []).append(entry)
+    ordered_keys = sorted(buckets)
+    selected: List[Dict[str, Any]] = []
+    round_idx = 0
+    while len(selected) < limit:
+        added = False
+        for k in ordered_keys:
+            items = buckets[k]
+            if round_idx < len(items):
+                selected.append(items[round_idx])
+                added = True
+                if len(selected) >= limit:
+                    break
+        if not added:
+            break
+        round_idx += 1
+    return selected
+
+
 def percentile(values: List[float], pct: float) -> float:
     if not values:
         return 0.0

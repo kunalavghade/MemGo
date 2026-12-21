@@ -49,7 +49,7 @@ func (l *LexicalStore) Search(ctx context.Context, tenantID string, text string,
 		return nil, fmt.Errorf("encoding lexical filter: %w", err)
 	}
 
-	rows, err := l.pool.Query(ctx, `
+	hits, err := l.queryHits(ctx, `
 		SELECT id::text, ts_rank_cd(to_tsvector('english', content), websearch_to_tsquery('english', $2)) AS score
 		FROM memories
 		WHERE tenant_id = $1
@@ -57,9 +57,50 @@ func (l *LexicalStore) Search(ctx context.Context, tenantID string, text string,
 		  AND ($3::jsonb = '{}'::jsonb OR metadata @> $3::jsonb)
 		ORDER BY score DESC
 		LIMIT $4
-	`, tenantID, text, filterJSON, limit)
+	`, tenantID, text, filterJSON, limit, 1.0)
 	if err != nil {
 		return nil, fmt.Errorf("searching postgres tsvector: %w", err)
+	}
+	if len(hits) >= limit {
+		return hits, nil
+	}
+
+	seen := make(map[string]struct{}, len(hits))
+	for _, hit := range hits {
+		seen[hit.MemoryID] = struct{}{}
+	}
+	orHits, err := l.queryHits(ctx, `
+		WITH q AS (
+			SELECT NULLIF(replace(plainto_tsquery('english', $2)::text, ' & ', ' | '), '')::tsquery AS tsq
+		)
+		SELECT m.id::text, ts_rank_cd(to_tsvector('english', m.content), q.tsq) AS score
+		FROM memories m, q
+		WHERE m.tenant_id = $1
+		  AND q.tsq IS NOT NULL
+		  AND to_tsvector('english', m.content) @@ q.tsq
+		  AND ($3::jsonb = '{}'::jsonb OR m.metadata @> $3::jsonb)
+		ORDER BY score DESC
+		LIMIT $4
+	`, tenantID, text, filterJSON, limit, 0.5)
+	if err != nil {
+		return nil, fmt.Errorf("searching postgres tsvector fallback: %w", err)
+	}
+	for _, hit := range orHits {
+		if _, exists := seen[hit.MemoryID]; exists {
+			continue
+		}
+		hits = append(hits, hit)
+		if len(hits) >= limit {
+			break
+		}
+	}
+	return hits, nil
+}
+
+func (l *LexicalStore) queryHits(ctx context.Context, sql string, tenantID string, text string, filterJSON []byte, limit int, weight float64) ([]models.ScoredHit, error) {
+	rows, err := l.pool.Query(ctx, sql, tenantID, text, filterJSON, limit)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -69,6 +110,7 @@ func (l *LexicalStore) Search(ctx context.Context, tenantID string, text string,
 		if err := rows.Scan(&hit.MemoryID, &hit.Score); err != nil {
 			return nil, fmt.Errorf("scanning lexical hit: %w", err)
 		}
+		hit.Score *= weight
 		hit.Source = "lexical:" + l.Name()
 		hits = append(hits, hit)
 	}

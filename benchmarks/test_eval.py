@@ -3,7 +3,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from eval_common import analyze_improvements, answer_hit, latency_summary, session_recall_and_rr, write_report
+from eval_common import (
+    analyze_improvements,
+    answer_hit,
+    latency_summary,
+    session_recall_and_rr,
+    split_evidence_ids,
+    stratified_sample,
+    write_report,
+)
 
 
 class TestEvalCommon(unittest.TestCase):
@@ -20,6 +28,21 @@ class TestEvalCommon(unittest.TestCase):
         recall_miss, rr_miss = session_recall_and_rr(["s9"], ["s1", "s2"])
         self.assertEqual(recall_miss, 0.0)
         self.assertEqual(rr_miss, 0.0)
+
+    def test_split_evidence_ids(self):
+        self.assertEqual(split_evidence_ids(["D1:3", "D8:6; D9:17", "  "]), ["D1:3", "D8:6", "D9:17"])
+
+    def test_stratified_sample_balances_categories(self):
+        entries = (
+            [{"question_type": "a", "i": i} for i in range(10)]
+            + [{"question_type": "b", "i": i} for i in range(10)]
+            + [{"question_type": "c", "i": i} for i in range(10)]
+        )
+        sampled = stratified_sample(entries, "question_type", 6)
+        counts = {}
+        for item in sampled:
+            counts[item["question_type"]] = counts.get(item["question_type"], 0) + 1
+        self.assertEqual(counts, {"a": 2, "b": 2, "c": 2})
 
     def test_latency_summary(self):
         stats = latency_summary([10.0, 20.0, 30.0, 40.0])

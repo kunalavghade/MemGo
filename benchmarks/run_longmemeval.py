@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from eval_common import (
     default_base_url,
     latency_summary,
     session_recall_and_rr,
+    stratified_sample,
     write_report,
 )
 
@@ -42,7 +44,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
     entries = json.loads(data_path.read_text(encoding="utf-8"))
     if args.max_questions > 0:
-        entries = entries[: args.max_questions]
+        entries = stratified_sample(entries, "question_type", args.max_questions)
 
     client = BenchClient(args.base_url, api_key=os.environ.get("MEMGO_API_KEY", ""))
     ingest_lats: List[float] = []
@@ -83,6 +85,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 ingest_lats.append(ms)
                 last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
 
+            if args.settle_seconds > 0:
+                time.sleep(args.settle_seconds)
+
             ms, resp = client.search(
                 tenant_id=tenant_id,
                 query=question,
@@ -91,6 +96,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 min_event_id=last_event_id if args.consistency in ("session", "strong") else 0,
             )
             search_lats.append(ms)
+            if resp.get("degraded"):
+                print(f"[question {idx}] warning: degraded={resp['degraded']}", file=sys.stderr)
 
             items = resp.get("items", [])
             retrieved_texts = [it["memory"]["content"] for it in items]
@@ -159,7 +166,8 @@ def main() -> int:
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--max-questions", type=int, default=20)
     parser.add_argument("--max-session-chars", type=int, default=4000)
-    parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="eventual")
+    parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="session")
+    parser.add_argument("--settle-seconds", type=float, default=0.0)
     parser.add_argument("--keep-data", action="store_true")
     return run_benchmark(parser.parse_args())
 

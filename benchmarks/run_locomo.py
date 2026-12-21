@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from eval_common import (
     default_base_url,
     latency_summary,
     session_recall_and_rr,
+    split_evidence_ids,
     write_report,
 )
 
@@ -89,16 +91,22 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     ingest_lats.append(ms)
                     last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
 
+            if args.settle_seconds > 0:
+                time.sleep(args.settle_seconds)
+
             qa_list = sample.get("qa", [])
             if args.max_qa > 0:
                 qa_list = qa_list[: args.max_qa]
 
+            degraded_count = 0
             for qa in qa_list:
                 question = str(qa.get("question", "")).strip()
-                answer = qa.get("answer", "")
-                evidence = [str(e) for e in qa.get("evidence", []) if e]
                 cat_raw = qa.get("category", 0)
                 category = CATEGORY_NAMES.get(cat_raw, str(cat_raw))
+                answer = qa.get("answer", "")
+                if cat_raw == 5 and not str(answer).strip():
+                    answer = qa.get("adversarial_answer", "")
+                evidence = split_evidence_ids(qa.get("evidence", []))
                 if not question:
                     continue
 
@@ -110,6 +118,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     min_event_id=last_event_id if args.consistency in ("session", "strong") else 0,
                 )
                 search_lats.append(ms)
+                if resp.get("degraded"):
+                    degraded_count += 1
 
                 items = resp.get("items", [])
                 retrieved_texts = [it["memory"]["content"] for it in items]
@@ -130,6 +140,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
                 if hit == 0.0 and recall == 0.0:
                     misses.append({"category": category, "question": question, "answer": str(answer)})
+            if degraded_count:
+                print(f"[sample {sample_idx}] warning: {degraded_count}/{len(qa_list)} searches degraded (check worker/embedder backlog)", file=sys.stderr)
         finally:
             if not args.keep_data:
                 client.wipe_tenant(tenant_id)
@@ -177,7 +189,8 @@ def main() -> int:
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--max-samples", type=int, default=1)
     parser.add_argument("--max-qa", type=int, default=0)
-    parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="eventual")
+    parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="session")
+    parser.add_argument("--settle-seconds", type=float, default=0.0)
     parser.add_argument("--keep-data", action="store_true")
     return run_benchmark(parser.parse_args())
 

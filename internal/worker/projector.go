@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/kunalavghade/MemGo/internal/models"
@@ -81,6 +82,9 @@ func (p *Projector) HandleTask(ctx context.Context, task models.Task) error {
 
 	mem, err := p.deps.Metadata.GetByID(ctx, tenantID, memoryID)
 	if err != nil {
+		if errors.Is(err, models.ErrNotFound) {
+			return nil
+		}
 		return fmt.Errorf("loading memory %s for projection: %w", memoryID, err)
 	}
 	if err := p.upsertToIndexes(ctx, profile, mem); err != nil {

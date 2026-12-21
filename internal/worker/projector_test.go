@@ -164,6 +164,28 @@ func TestProjectorRejectsMalformedPayload(t *testing.T) {
 	}
 }
 
+func TestProjectorSkipsMissingMemory(t *testing.T) {
+	store := memory.NewStore()
+	projector := worker.NewProjector(worker.ProjectorDeps{
+		Metadata:    store,
+		Vector:      store,
+		Embedder:    &stubEmbedder{},
+		Checkpoints: store,
+	})
+	err := projector.HandleTask(context.Background(), models.Task{
+		ID: "task-missing",
+		Payload: map[string]any{
+			"tenant_id":  "t-gone",
+			"memory_id":  "mem-gone",
+			"event_type": "MemoryCreated",
+			"event_id":   int64(1),
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected nil for missing memory, got %v", err)
+	}
+}
+
 func TestProjectorDoesNotAdvanceOnEmbedFailure(t *testing.T) {
 	store := memory.NewStore()
 	projector := worker.NewProjector(worker.ProjectorDeps{
