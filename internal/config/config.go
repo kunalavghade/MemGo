@@ -47,6 +47,7 @@ type Config struct {
 	EmbeddingProvider   string
 	EmbeddingURL        string
 	EmbeddingModel      string
+	ChatURL             string
 	ChatModel           string
 	EmbeddingDimensions int
 	EmbeddingAPIKey     string
@@ -98,6 +99,7 @@ func LoadFromEnv() (Config, error) {
 		EmbeddingProvider:  os.Getenv("MEMGO_EMBEDDING_PROVIDER"),
 		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
 		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
+		ChatURL:            os.Getenv("MEMGO_CHAT_URL"),
 		ChatModel:          os.Getenv("MEMGO_CHAT_MODEL"),
 		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
 		RerankURL:          os.Getenv("MEMGO_RERANK_URL"),

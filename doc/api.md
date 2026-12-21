@@ -113,6 +113,7 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_EMBEDDING_PROVIDER` | `openai` | `openai`, `llamacpp`, `ollama`, `gemini`, `cohere`, `huggingface` |
 | `MEMGO_EMBEDDING_URL` | empty | Enables embedding provider (optional for `gemini`/`cohere`/`huggingface`/`ollama` defaults) |
 | `MEMGO_EMBEDDING_MODEL` | empty | Required when `MEMGO_EMBEDDING_URL` or `MEMGO_EMBEDDING_PROVIDER` is set |
+| `MEMGO_CHAT_URL` | `MEMGO_EMBEDDING_URL` | Optional separate base URL for chat extraction & conflict resolution (e.g. `http://llamacpp-chat:8080`) |
 | `MEMGO_CHAT_MODEL` | `MEMGO_EMBEDDING_MODEL` | Optional separate model for `/extract` and conflict resolution |
 | `MEMGO_EMBEDDING_DIMENSIONS` | `0` | Expected vector dimension (strict check when `> 0`) |
 | `MEMGO_EMBEDDING_API_KEY` | empty | Optional Bearer token |

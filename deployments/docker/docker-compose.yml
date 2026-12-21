@@ -38,6 +38,7 @@ services:
       MEMGO_EMBEDDING_PROVIDER: "${MEMGO_EMBEDDING_PROVIDER:-}"
       MEMGO_EMBEDDING_URL: "${MEMGO_EMBEDDING_URL:-}"
       MEMGO_EMBEDDING_MODEL: "${MEMGO_EMBEDDING_MODEL:-}"
+      MEMGO_CHAT_URL: "${MEMGO_CHAT_URL:-}"
       MEMGO_CHAT_MODEL: "${MEMGO_CHAT_MODEL:-}"
       MEMGO_EMBEDDING_DIMENSIONS: "${MEMGO_EMBEDDING_DIMENSIONS:-0}"
       MEMGO_API_KEY: "${MEMGO_API_KEY:-}"
@@ -70,7 +71,7 @@ services:
       OLLAMA_HOST: http://ollama:11434
       EMBED_MODEL: "${MEMGO_EMBEDDING_MODEL:-nomic-embed-text}"
       CHAT_MODEL: "${MEMGO_CHAT_MODEL:-qwen2.5:1.5b}"
-    entrypoint: ["/bin/sh", "-c", "ollama pull \"$EMBED_MODEL\" && ollama pull \"$CHAT_MODEL\""]
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$$EMBED_MODEL\" && ollama pull \"$$CHAT_MODEL\""]
     restart: "no"
 
   llamacpp:
@@ -84,6 +85,21 @@ services:
       - "-hf"
       - "${LLAMA_HF_MODEL:-nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0}"
       - "--embeddings"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+
+  llamacpp-chat:
+    profiles: ["llamacpp", "all"]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    ports:
+      - "${LLAMA_CHAT_PORT:-8082}:8080"
+    volumes:
+      - llamacpp_cache:/root/.cache/llama.cpp
+    command:
+      - "-hf"
+      - "${LLAMA_CHAT_HF_MODEL:-Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M}"
       - "--host"
       - "0.0.0.0"
       - "--port"

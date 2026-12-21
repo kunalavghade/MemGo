@@ -96,10 +96,14 @@ stack-up:
 	MEMGO_EMBEDDING_PROVIDER=$(if $(filter llamacpp,$(PROFILE)),llamacpp,ollama) \
 	MEMGO_EMBEDDING_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp:8080,http://ollama:11434) \
 	MEMGO_EMBEDDING_MODEL=$(MEMGO_EMBEDDING_MODEL) \
+	MEMGO_CHAT_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp-chat:8080,) \
 	MEMGO_CHAT_MODEL=$(MEMGO_CHAT_MODEL) \
 	MEMGO_EMBEDDING_DIMENSIONS=$(MEMGO_EMBEDDING_DIMENSIONS) \
 	docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) up -d --build
 	until curl -sf $(BASE_URL)/healthz >/dev/null; do sleep 1; done
+	@if [ "$(PROFILE)" = "ollama" ] || [ "$(PROFILE)" = "all" ]; then \
+		docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) wait ollama-init; \
+	fi
 
 stack-down:
 	docker compose -f deployments/docker/docker-compose.yml --profile all down
