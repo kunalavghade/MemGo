@@ -3,226 +3,610 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MemGo Dashboard</title>
+  <title>MemGo Console</title>
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0b1020;
-      --panel: #131b31;
-      --border: #243154;
-      --text: #e6ecff;
-      --muted: #93a4cf;
-      --accent: #6aa4ff;
-      --danger: #ff6b7a;
-      --ok: #46d39a;
+      --bg: #070b14;
+      --bg-elevated: #0c1222;
+      --panel: rgba(16, 24, 44, 0.86);
+      --panel-solid: #10182c;
+      --border: rgba(148, 163, 214, 0.14);
+      --border-strong: rgba(148, 163, 214, 0.28);
+      --text: #eef2ff;
+      --muted: #8ea0c9;
+      --subtle: #64759d;
+      --accent: #5ea1ff;
+      --accent-2: #7c6bff;
+      --accent-soft: rgba(94, 161, 255, 0.14);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
     }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       color: var(--text);
-      line-height: 1.45;
+      background:
+        radial-gradient(900px 420px at 15% -10%, rgba(94, 161, 255, 0.16), transparent 60%),
+        radial-gradient(700px 380px at 90% 0%, rgba(124, 107, 255, 0.14), transparent 55%),
+        var(--bg);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    header {
+
+    .app {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      background: rgba(9, 14, 26, 0.9);
+      border-right: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px;
+    }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      color: #060b18;
+      font-size: 15px;
+      box-shadow: 0 6px 18px rgba(94, 161, 255, 0.35);
+    }
+    .brand-title { font-weight: 700; font-size: 16px; letter-spacing: -0.2px; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+
+    .nav { display: flex; flex-direction: column; gap: 4px; }
+    .nav button {
+      all: unset;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav button:hover { background: rgba(148, 163, 214, 0.08); color: var(--text); }
+    .nav button.active {
+      background: var(--accent-soft);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px rgba(94, 161, 255, 0.28);
+    }
+    .nav svg { width: 16px; height: 16px; opacity: 0.9; flex-shrink: 0; }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      width: fit-content;
+    }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); }
+    .pill.bad { background: var(--danger-soft); color: var(--danger); }
+    .pill.info { background: var(--accent-soft); color: var(--accent); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .content { display: flex; flex-direction: column; min-width: 0; }
+
+    .topbar {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 24px;
+      padding: 14px 28px;
       border-bottom: 1px solid var(--border);
-      background: #0e1529;
+      background: rgba(10, 16, 30, 0.72);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
     }
-    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
-    .status { font-size: 13px; color: var(--ok); }
-    .config-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-    }
+    .page-title { font-size: 17px; font-weight: 650; margin: 0; }
+    .page-sub { font-size: 12px; color: var(--muted); }
+    .ctx-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
     main {
-      max-width: 1120px;
-      margin: 20px auto;
-      padding: 0 20px 40px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-      gap: 16px;
+      padding: 24px 28px 48px;
+      max-width: 1180px;
+      width: 100%;
     }
-    section {
+    .view { display: none; flex-direction: column; gap: 18px; }
+    .view.active { display: flex; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+
+    .card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px;
+      border-radius: var(--radius);
+      padding: 18px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
+      box-shadow: var(--shadow);
     }
-    section.wide { grid-column: 1 / -1; }
-    h2 { margin: 0; font-size: 15px; color: var(--text); }
-    label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
-    input, select, textarea, button {
-      font: inherit;
-      border-radius: 7px;
-      border: 1px solid var(--border);
-      background: #0c1326;
-      color: var(--text);
-      padding: 8px 10px;
-    }
-    textarea { min-height: 76px; resize: vertical; }
-    button {
-      cursor: pointer;
-      background: var(--accent);
-      color: #061024;
-      border: none;
-      font-weight: 600;
-      padding: 8px 14px;
-    }
-    button.secondary { background: #1d2948; color: var(--text); border: 1px solid var(--border); }
-    button.danger { background: var(--danger); color: #190508; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .row > * { flex: 1; min-width: 120px; }
-    .row > button { flex: 0 0 auto; min-width: auto; }
-    .meta { font-size: 12px; color: var(--muted); }
-    .list { display: flex; flex-direction: column; gap: 8px; }
-    .item {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-      background: #0d152a;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .item-head {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
+    .card h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+    .card p { margin: 0; font-size: 13px; color: var(--muted); }
+
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-value { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+    .stat-sub { font-size: 11.5px; color: var(--subtle); }
+
+    label {
       font-size: 12px;
       color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-weight: 500;
     }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    input, select, textarea {
+      font: inherit;
+      font-size: 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: #080e1d;
+      color: var(--text);
+      padding: 9px 11px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(94, 161, 255, 0.18);
+    }
+    textarea { min-height: 92px; resize: vertical; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 12px; }
+
+    .btn {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.08s, opacity 0.15s, background 0.15s;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #060b18;
+    }
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-secondary {
+      background: rgba(148, 163, 214, 0.1);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { background: rgba(148, 163, 214, 0.18); }
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: rgba(248, 113, 113, 0.3);
+    }
+    .btn-danger:hover { background: rgba(248, 113, 113, 0.24); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .row > label, .row > input.grow { flex: 1; min-width: 120px; }
+    .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    .results { display: flex; flex-direction: column; gap: 10px; }
+    .mem-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px;
+      background: #091022;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.15s;
+    }
+    .mem-card:hover { border-color: var(--border-strong); }
+    .mem-content { font-size: 13.5px; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+    .mem-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); }
+
+    .timeline { display: flex; flex-direction: column; gap: 10px; border-left: 2px solid var(--border); padding-left: 16px; margin-left: 6px; }
+    .event-card {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      background: #091022;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .event-card::before {
+      content: "";
+      position: absolute;
+      left: -22px;
+      top: 14px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--bg);
+    }
+
     pre {
       margin: 0;
-      padding: 10px;
-      border-radius: 8px;
+      padding: 12px;
+      border-radius: 9px;
       border: 1px solid var(--border);
-      background: #090f1f;
+      background: #060b16;
+      color: #c7d6ff;
       overflow-x: auto;
       font-size: 12px;
-      max-height: 260px;
+      max-height: 320px;
     }
-    .error { color: var(--danger); font-size: 13px; min-height: 18px; }
+
+    .empty {
+      border: 1px dashed var(--border-strong);
+      border-radius: 10px;
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .toast-wrap {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 50;
+    }
+    .toast {
+      padding: 10px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--panel-solid);
+      box-shadow: var(--shadow);
+      max-width: 340px;
+    }
+    .toast.ok { border-color: rgba(52, 211, 153, 0.45); color: var(--ok); }
+    .toast.err { border-color: rgba(248, 113, 113, 0.45); color: var(--danger); }
+
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .nav { flex-direction: row; flex-wrap: wrap; }
+      .sidebar-foot { display: none; }
+      .topbar, main { padding-left: 16px; padding-right: 16px; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>MemGo Dashboard</h1>
-      <div class="status" id="healthStatus">Checking health...</div>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">M</div>
+        <div>
+          <div class="brand-title">MemGo</div>
+          <div class="brand-sub">AI Memory Console</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button data-view="overview" class="active">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Overview
+        </button>
+        <button data-view="memories">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+          Memories
+        </button>
+        <button data-view="extract">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg>
+          Extract (LLM)
+        </button>
+        <button data-view="graph">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
+          Graph Links
+        </button>
+        <button data-view="history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+          History
+        </button>
+        <button data-view="metrics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+          Metrics
+        </button>
+        <button data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Settings
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="pill ok" id="healthPill"><span class="dot"></span>Checking...</span>
+        <span>Zero-broker event-sourced memory engine</span>
+      </div>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <div>
+          <h1 class="page-title" id="pageTitle">Overview</h1>
+          <div class="page-sub" id="pageSub">Inspect live status, seed sample memories, and jump into workflows</div>
+        </div>
+        <div class="ctx-controls">
+          <input id="tenantId" class="mono" style="width: 280px" aria-label="Tenant UUID" placeholder="Tenant UUID">
+          <input id="apiKey" class="mono" type="password" style="width: 170px" aria-label="API Key" placeholder="API key (optional)">
+        </div>
+      </header>
+
+      <main>
+        <section class="view active" id="view-overview">
+          <div class="grid-4">
+            <div class="card">
+              <div class="stat-label">Server Health</div>
+              <div class="stat-value" id="statHealth">—</div>
+              <div class="stat-sub">GET /healthz</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Readiness</div>
+              <div class="stat-value" id="statReady">—</div>
+              <div class="stat-sub">GET /readyz</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">HTTP Requests</div>
+              <div class="stat-value" id="statReqs">0</div>
+              <div class="stat-sub">memgo_http_request_duration_ms_count</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Degraded Searches</div>
+              <div class="stat-value" id="statDegraded">0</div>
+              <div class="stat-sub">memgo_search_degraded_total</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h2>Quick Start Demo</h2>
+              <p>Seed 3 realistic linked memories into the active tenant and jump straight to hybrid search.</p>
+              <div class="row">
+                <button class="btn btn-primary" id="seedBtn" type="button">Seed Sample Memories</button>
+                <button class="btn btn-secondary" type="button" data-goto="memories">Open Memories</button>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Try LLM Extraction</h2>
+              <p>Paste any conversation snippet and let the background worker extract facts, deduplicate, embed, and link graph edges.</p>
+              <div class="row">
+                <button class="btn btn-secondary" type="button" data-goto="extract">Open Extract (LLM)</button>
+                <button class="btn btn-secondary" type="button" data-goto="metrics">View Metrics</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-memories">
+          <div class="grid-2" style="align-items: start;">
+            <div class="card">
+              <h2>Create Memory</h2>
+              <label>Memory Type
+                <select id="createType">
+                  <option value="preference">preference</option>
+                  <option value="semantic">semantic</option>
+                  <option value="episodic">episodic</option>
+                  <option value="profile">profile</option>
+                  <option value="skill">skill</option>
+                </select>
+              </label>
+              <label>Content
+                <textarea id="createContent" placeholder="User prefers Go concurrency with channels and minimal dependencies."></textarea>
+              </label>
+              <div class="row">
+                <label>Importance (0–1)<input id="createImportance" type="number" step="0.1" min="0" max="1" value="0.8"></label>
+                <label>Confidence (0–1)<input id="createConfidence" type="number" step="0.1" min="0" max="1" value="0.9"></label>
+              </div>
+              <button class="btn btn-primary" id="createBtn" type="button">Create Memory</button>
+            </div>
+
+            <div class="card">
+              <div class="between">
+                <h2>Hybrid Search</h2>
+                <span class="meta" id="searchMeta"></span>
+              </div>
+              <label>Query
+                <input id="searchQuery" placeholder="channels concurrency Go">
+              </label>
+              <div class="row">
+                <label>Limit<input id="searchLimit" type="number" min="1" max="100" value="10"></label>
+                <label>Consistency
+                  <select id="searchConsistency">
+                    <option value="eventual">eventual</option>
+                    <option value="session">session</option>
+                    <option value="strong">strong</option>
+                  </select>
+                </label>
+                <button class="btn btn-primary" id="searchBtn" type="button">Search</button>
+              </div>
+              <div class="results" id="searchResults">
+                <div class="empty">Run a search to inspect ranked memories, edit inline, view history, or link them.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-extract">
+          <div class="card">
+            <h2>Async LLM Fact &amp; Graph Extraction</h2>
+            <p>Enqueues a job on <span class="mono">extraction_queue</span>. Uses your configured <span class="mono">MEMGO_EMBEDDING_PROVIDER</span> and <span class="mono">MEMGO_CHAT_URL</span> / <span class="mono">MEMGO_CHAT_MODEL</span> (Ollama, llama.cpp, or OpenAI-compatible).</p>
+            <label>Conversation Text
+              <textarea id="extractText" style="min-height: 140px;" placeholder="User prefers Go concurrency, builds distributed systems on Kubernetes, and lives in Pune."></textarea>
+            </label>
+            <div class="row">
+              <button class="btn btn-primary" id="extractBtn" type="button">Queue Extraction</button>
+              <span class="mono" id="extractMeta" style="color: var(--muted);"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" id="view-graph">
+          <div class="card" style="max-width: 620px;">
+            <h2>Create Knowledge Graph Link</h2>
+            <p>Edges persist in PostgreSQL <span class="mono">memory_links</span> or Neo4j and expand automatically during hybrid search.</p>
+            <label>Source Memory ID<input id="linkSource" class="mono" placeholder="Source UUID"></label>
+            <label>Related Memory ID<input id="linkTarget" class="mono" placeholder="Target UUID"></label>
+            <label>Relation Type<input id="linkRelation" class="mono" value="RELATED_TO" placeholder="RELATED_TO / USES / PREFERS"></label>
+            <button class="btn btn-primary" id="linkBtn" type="button" style="width: fit-content;">Add Link</button>
+          </div>
+        </section>
+
+        <section class="view" id="view-history">
+          <div class="card">
+            <div class="between">
+              <h2>Event-Sourced Timeline</h2>
+              <button class="btn btn-secondary btn-sm" id="toggleRawHist" type="button">Toggle Raw JSON</button>
+            </div>
+            <div class="row">
+              <input id="historyId" class="mono grow" placeholder="Paste Memory UUID">
+              <button class="btn btn-primary" id="historyBtn" type="button">Load History</button>
+            </div>
+            <div id="historyTimeline" class="empty">Load a memory ID to inspect its append-only event log.</div>
+            <pre id="historyRaw" style="display: none;"></pre>
+          </div>
+        </section>
+
+        <section class="view" id="view-metrics">
+          <div class="card">
+            <div class="between">
+              <h2>Prometheus Metrics</h2>
+              <button class="btn btn-secondary btn-sm" id="metricsBtn" type="button">Refresh</button>
+            </div>
+            <pre id="metricsOut">Loading /metrics...</pre>
+          </div>
+        </section>
+
+        <section class="view" id="view-settings">
+          <div class="card" style="max-width: 640px;">
+            <h2>Workspace Context</h2>
+            <p>Tenant ID and API key are persisted locally in your browser's <span class="mono">localStorage</span> and sent on every <span class="mono">/v1/*</span> request.</p>
+            <div class="row">
+              <button class="btn btn-secondary" id="newTenantBtn" type="button">Generate New Tenant UUID</button>
+            </div>
+          </div>
+          <div class="card" style="max-width: 640px; border-color: rgba(248, 113, 113, 0.35);">
+            <h2 style="color: var(--danger);">Danger Zone — GDPR Wipe Tenant</h2>
+            <p>Permanently deletes all memories, history events, graph links, and projection checkpoints for the currently selected tenant.</p>
+            <button class="btn btn-danger" id="wipeBtn" type="button" style="width: fit-content;">Wipe Active Tenant</button>
+          </div>
+        </section>
+      </main>
     </div>
-    <div class="config-bar">
-      <input id="tenantId" class="mono" style="width: 300px" value="00000000-0000-4000-8000-000000000001" aria-label="Tenant ID" placeholder="Tenant UUID">
-      <input id="apiKey" class="mono" type="password" style="width: 180px" aria-label="API Key" placeholder="API key (optional)">
-    </div>
-  </header>
+  </div>
 
-  <main>
-    <section>
-      <h2>Create Memory</h2>
-      <label>Type
-        <select id="createType">
-          <option value="preference">preference</option>
-          <option value="semantic">semantic</option>
-          <option value="episodic">episodic</option>
-          <option value="profile">profile</option>
-          <option value="skill">skill</option>
-        </select>
-      </label>
-      <label>Content
-        <textarea id="createContent" placeholder="User prefers Go concurrency and minimal dependencies"></textarea>
-      </label>
-      <div class="row">
-        <label>Importance (0..1)<input id="createImportance" type="number" step="0.1" min="0" max="1" value="0.7"></label>
-        <label>Confidence (0..1)<input id="createConfidence" type="number" step="0.1" min="0" max="1" value="0.9"></label>
-      </div>
-      <div class="row">
-        <button id="createBtn" type="button">Create Memory</button>
-        <span class="error" id="createMsg"></span>
-      </div>
-    </section>
-
-    <section>
-      <h2>Search Memories</h2>
-      <label>Query
-        <input id="searchQuery" placeholder="channels concurrency">
-      </label>
-      <div class="row">
-        <label>Limit<input id="searchLimit" type="number" min="1" max="100" value="10"></label>
-        <label>Consistency
-          <select id="searchConsistency">
-            <option value="eventual">eventual</option>
-            <option value="session">session</option>
-            <option value="strong">strong</option>
-          </select>
-        </label>
-      </div>
-      <div class="row">
-        <button id="searchBtn" type="button">Search</button>
-        <span class="meta" id="searchMeta"></span>
-      </div>
-      <div class="list" id="searchResults"></div>
-    </section>
-
-    <section>
-      <h2>Add Graph Link</h2>
-      <label>Source Memory ID<input id="linkSource" class="mono" placeholder="UUID"></label>
-      <label>Related Memory ID<input id="linkTarget" class="mono" placeholder="UUID"></label>
-      <label>Relation Type<input id="linkRelation" class="mono" value="RELATED_TO"></label>
-      <div class="row">
-        <button id="linkBtn" type="button" class="secondary">Add Link</button>
-        <span class="meta" id="linkMsg"></span>
-      </div>
-    </section>
-
-    <section>
-      <h2>Memory History</h2>
-      <div class="row">
-        <input id="historyId" class="mono" placeholder="Memory UUID">
-        <button id="historyBtn" type="button" class="secondary">Load History</button>
-      </div>
-      <pre id="historyOut">No history loaded.</pre>
-    </section>
-
-    <section>
-      <h2>Extract Memories (LLM)</h2>
-      <label>Conversation Text
-        <textarea id="extractText" placeholder="User prefers Go concurrency and lives in Pune."></textarea>
-      </label>
-      <div class="row">
-        <button id="extractBtn" type="button">Extract Async</button>
-        <span class="meta" id="extractMsg"></span>
-      </div>
-    </section>
-
-    <section class="wide">
-      <div class="row" style="justify-content: space-between;">
-        <h2>Live Prometheus Metrics</h2>
-        <button id="metricsBtn" type="button" class="secondary">Refresh Metrics</button>
-      </div>
-      <pre id="metricsOut">Click Refresh Metrics to load /metrics.</pre>
-    </section>
-  </main>
+  <div class="toast-wrap" id="toasts"></div>
 
   <script>
     const el = (id) => document.getElementById(id);
+    const DEFAULT_TENANT = "00000000-0000-4000-8000-000000000001";
+    const VIEW_META = {
+      overview: ["Overview", "Inspect live status, seed sample memories, and jump into workflows"],
+      memories: ["Memories", "Create, search, edit, inspect history, and delete memories"],
+      extract: ["Extract (LLM)", "Run asynchronous fact and graph extraction using your configured model"],
+      graph: ["Graph Links", "Connect memories with typed relationships for graph-expanded retrieval"],
+      history: ["History", "Inspect the immutable append-only event log for any memory"],
+      metrics: ["Metrics", "Live Prometheus text exposition from /metrics"],
+      settings: ["Settings", "Manage workspace context and GDPR tenant deletion"],
+    };
+
+    el("tenantId").value = localStorage.getItem("memgo_tenant_id") || DEFAULT_TENANT;
+    el("apiKey").value = localStorage.getItem("memgo_api_key") || "";
+    el("tenantId").addEventListener("input", () => localStorage.setItem("memgo_tenant_id", el("tenantId").value.trim()));
+    el("apiKey").addEventListener("input", () => localStorage.setItem("memgo_api_key", el("apiKey").value.trim()));
+
+    function toast(msg, kind = "ok") {
+      const node = document.createElement("div");
+      node.className = "toast " + kind;
+      node.textContent = msg;
+      el("toasts").appendChild(node);
+      setTimeout(() => node.remove(), 3500);
+    }
+
+    function showView(name) {
+      document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+      document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+      el("view-" + name).classList.add("active");
+      const meta = VIEW_META[name] || [name, ""];
+      el("pageTitle").textContent = meta[0];
+      el("pageSub").textContent = meta[1];
+      if (name === "metrics" || name === "overview") refreshStatus();
+    }
+
+    document.querySelectorAll("#nav button").forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
+    document.querySelectorAll("[data-goto]").forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.goto)));
+
+    function tenantId() {
+      return el("tenantId").value.trim();
+    }
 
     function authHeaders() {
-      const headers = { "Content-Type": "application/json", "X-Tenant-ID": el("tenantId").value.trim() };
+      const h = { "Content-Type": "application/json", "X-Tenant-ID": tenantId() };
       const key = el("apiKey").value.trim();
-      if (key) headers["Authorization"] = "Bearer " + key;
-      return headers;
+      if (key) h["Authorization"] = "Bearer " + key;
+      return h;
     }
 
     async function api(method, path, body) {
@@ -236,33 +620,73 @@
       return data;
     }
 
-    async function checkHealth() {
+    function parseMetric(text, name) {
+      const re = new RegExp("^" + name + "\\s+([0-9.]+)", "m");
+      const m = text.match(re);
+      return m ? m[1] : "0";
+    }
+
+    async function refreshStatus() {
       try {
-        const res = await fetch("/healthz");
-        el("healthStatus").textContent = res.ok ? "Status: healthy" : "Status: degraded";
+        const [h, r, m] = await Promise.all([fetch("/healthz"), fetch("/readyz"), fetch("/metrics")]);
+        const healthy = h.ok;
+        el("statHealth").textContent = healthy ? "Healthy" : "Down";
+        el("statReady").textContent = r.ok ? "Ready" : "Not Ready";
+        el("healthPill").className = "pill " + (healthy ? "ok" : "bad");
+        el("healthPill").innerHTML = "";
+        const dot = document.createElement("span");
+        dot.className = "dot";
+        el("healthPill").append(dot, healthy ? "Online" : "Offline");
+        const metricsText = await m.text();
+        el("metricsOut").textContent = metricsText;
+        el("statReqs").textContent = parseMetric(metricsText, "memgo_http_request_duration_ms_count");
+        el("statDegraded").textContent = parseMetric(metricsText, "memgo_search_degraded_total");
       } catch (_) {
-        el("healthStatus").textContent = "Status: unreachable";
+        el("statHealth").textContent = "Offline";
+        el("healthPill").className = "pill bad";
       }
     }
 
+    el("seedBtn").addEventListener("click", async () => {
+      try {
+        const samples = [
+          { memory_type: "preference", content: "Prefers Go concurrency with channels and minimal dependencies", importance: 0.9, confidence: 0.95 },
+          { memory_type: "skill", content: "Builds distributed systems with PostgreSQL pgvector and Kubernetes", importance: 0.85, confidence: 0.9 },
+          { memory_type: "profile", content: "Works with local-first Ollama and llama.cpp inference pipelines", importance: 0.8, confidence: 0.9 },
+        ];
+        const ids = [];
+        for (const s of samples) {
+          const res = await api("POST", "/v1/memories", { tenant_id: tenantId(), ...s });
+          ids.push(res.memory.id);
+        }
+        await api("POST", "/v1/memories/" + encodeURIComponent(ids[0]) + "/links", { related_memory_id: ids[1], relation_type: "USES" });
+        await api("POST", "/v1/memories/" + encodeURIComponent(ids[1]) + "/links", { related_memory_id: ids[2], relation_type: "RELATED_TO" });
+        el("searchQuery").value = "Go concurrency";
+        toast("Seeded 3 linked sample memories");
+        showView("memories");
+        el("searchBtn").click();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+
     el("createBtn").addEventListener("click", async () => {
-      el("createMsg").textContent = "";
+      const content = el("createContent").value.trim();
+      if (!content) return toast("Content is required", "err");
       try {
         const resp = await api("POST", "/v1/memories", {
-          tenant_id: el("tenantId").value.trim(),
+          tenant_id: tenantId(),
           memory_type: el("createType").value,
-          content: el("createContent").value.trim(),
+          content,
           importance: Number(el("createImportance").value),
-          confidence: Number(el("createConfidence").value)
+          confidence: Number(el("createConfidence").value),
         });
         el("createContent").value = "";
         el("historyId").value = resp.memory.id;
         el("linkSource").value = resp.memory.id;
-        el("createMsg").textContent = "Created " + resp.memory.id;
-        el("createMsg").style.color = "var(--ok)";
+        toast("Created memory " + resp.memory.id.slice(0, 8));
       } catch (err) {
-        el("createMsg").style.color = "var(--danger)";
-        el("createMsg").textContent = err.message;
+        toast(err.message, "err");
       }
     });
 
@@ -272,104 +696,197 @@
       el("searchMeta").textContent = "Searching...";
       try {
         const resp = await api("POST", "/v1/memories/search", {
-          tenant_id: el("tenantId").value.trim(),
+          tenant_id: tenantId(),
           query: el("searchQuery").value.trim(),
           limit: Number(el("searchLimit").value) || 10,
-          consistency: el("searchConsistency").value
+          consistency: el("searchConsistency").value,
         });
-        const degraded = (resp.degraded_stores || []).join(", ");
-        el("searchMeta").textContent = `${(resp.items || []).length} hit(s) in ${resp.latency_ms}ms` + (degraded ? ` (degraded: ${degraded})` : "");
-        for (const hit of (resp.items || [])) {
+        const items = resp.items || [];
+        const degraded = resp.degraded_stores || [];
+        el("searchMeta").textContent = `${items.length} hit(s) · ${resp.latency_ms}ms` + (degraded.length ? ` · degraded: ${degraded.join(", ")}` : "");
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No matching memories found for this tenant.";
+          container.appendChild(empty);
+          return;
+        }
+        for (const hit of items) {
           const card = document.createElement("div");
-          card.className = "item";
-          const head = document.createElement("div");
-          head.className = "item-head";
+          card.className = "mem-card";
+
+          const meta = document.createElement("div");
+          meta.className = "mem-meta";
+          const typePill = document.createElement("span");
+          typePill.className = "pill info";
+          typePill.textContent = hit.memory.memory_type;
+          const scoreSpan = document.createElement("span");
+          scoreSpan.className = "mono";
+          scoreSpan.textContent = `score ${Number(hit.score).toFixed(4)} · v${hit.memory.version}`;
           const idSpan = document.createElement("span");
           idSpan.className = "mono";
           idSpan.textContent = hit.memory.id;
-          const scoreSpan = document.createElement("span");
-          scoreSpan.textContent = `${hit.memory.memory_type} · score ${Number(hit.score).toFixed(4)}`;
-          head.append(idSpan, scoreSpan);
+          meta.append(typePill, scoreSpan, idSpan);
+
           const body = document.createElement("div");
+          body.className = "mem-content";
           body.textContent = hit.memory.content;
+
           const actions = document.createElement("div");
           actions.className = "row";
-          const histBtn = document.createElement("button");
-          histBtn.className = "secondary";
-          histBtn.textContent = "History";
-          histBtn.onclick = () => { el("historyId").value = hit.memory.id; el("historyBtn").click(); };
-          const editBtn = document.createElement("button");
-          editBtn.className = "secondary";
-          editBtn.textContent = "Edit";
-          editBtn.onclick = async () => {
-            const nextContent = window.prompt("Update memory content:", hit.memory.content);
-            if (!nextContent || nextContent.trim() === hit.memory.content) return;
-            const patched = await api("PATCH", "/v1/memories/" + encodeURIComponent(hit.memory.id), {
-              expected_version: hit.memory.version,
-              content: nextContent.trim()
-            });
-            hit.memory = patched.memory;
-            body.textContent = patched.memory.content;
+          const mkBtn = (label, cls, fn) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "btn btn-sm " + cls;
+            b.textContent = label;
+            b.onclick = fn;
+            return b;
           };
-          const delBtn = document.createElement("button");
-          delBtn.className = "danger";
-          delBtn.textContent = "Delete";
-          delBtn.onclick = async () => {
-            await api("DELETE", "/v1/memories/" + encodeURIComponent(hit.memory.id));
-            card.remove();
-          };
-          actions.append(histBtn, editBtn, delBtn);
-          card.append(head, body, actions);
+          actions.append(
+            mkBtn("History", "btn-secondary", () => {
+              el("historyId").value = hit.memory.id;
+              showView("history");
+              el("historyBtn").click();
+            }),
+            mkBtn("Link", "btn-secondary", () => {
+              if (!el("linkSource").value) el("linkSource").value = hit.memory.id;
+              else el("linkTarget").value = hit.memory.id;
+              showView("graph");
+            }),
+            mkBtn("Edit", "btn-secondary", async () => {
+              const next = window.prompt("Update memory content:", hit.memory.content);
+              if (!next || next.trim() === hit.memory.content) return;
+              try {
+                const patched = await api("PATCH", "/v1/memories/" + encodeURIComponent(hit.memory.id), {
+                  expected_version: hit.memory.version,
+                  content: next.trim(),
+                });
+                hit.memory = patched.memory;
+                body.textContent = patched.memory.content;
+                scoreSpan.textContent = `score ${Number(hit.score).toFixed(4)} · v${patched.memory.version}`;
+                toast("Updated to v" + patched.memory.version);
+              } catch (err) {
+                toast(err.message, "err");
+              }
+            }),
+            mkBtn("Delete", "btn-danger", async () => {
+              try {
+                await api("DELETE", "/v1/memories/" + encodeURIComponent(hit.memory.id));
+                card.remove();
+                toast("Memory deleted");
+              } catch (err) {
+                toast(err.message, "err");
+              }
+            }),
+          );
+
+          card.append(meta, body, actions);
           container.appendChild(card);
         }
       } catch (err) {
-        el("searchMeta").textContent = err.message;
+        el("searchMeta").textContent = "";
+        toast(err.message, "err");
+      }
+    });
+
+    el("searchQuery").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") el("searchBtn").click();
+    });
+
+    el("extractBtn").addEventListener("click", async () => {
+      const text = el("extractText").value.trim();
+      if (!text) return toast("Conversation text is required", "err");
+      try {
+        const resp = await api("POST", "/v1/memories/extract", { tenant_id: tenantId(), text });
+        el("extractText").value = "";
+        el("extractMeta").textContent = `task=${resp.task_id} sync_matched=${resp.sync_matched}`;
+        toast("Extraction task queued");
+      } catch (err) {
+        toast(err.message, "err");
       }
     });
 
     el("linkBtn").addEventListener("click", async () => {
+      const src = el("linkSource").value.trim();
+      const dst = el("linkTarget").value.trim();
+      const rel = el("linkRelation").value.trim();
+      if (!src || !dst || !rel) return toast("Source, target, and relation are required", "err");
       try {
-        const src = el("linkSource").value.trim();
         await api("POST", "/v1/memories/" + encodeURIComponent(src) + "/links", {
-          related_memory_id: el("linkTarget").value.trim(),
-          relation_type: el("linkRelation").value.trim()
+          related_memory_id: dst,
+          relation_type: rel,
         });
-        el("linkMsg").textContent = "Link added";
+        toast("Graph link added");
       } catch (err) {
-        el("linkMsg").textContent = err.message;
+        toast(err.message, "err");
       }
     });
 
     el("historyBtn").addEventListener("click", async () => {
+      const id = el("historyId").value.trim();
+      if (!id) return toast("Memory ID is required", "err");
+      const box = el("historyTimeline");
+      box.innerHTML = "";
       try {
-        const id = el("historyId").value.trim();
         const resp = await api("GET", "/v1/memories/" + encodeURIComponent(id) + "/history");
-        el("historyOut").textContent = JSON.stringify(resp, null, 2);
+        el("historyRaw").textContent = JSON.stringify(resp, null, 2);
+        const events = resp.events || [];
+        if (!events.length) {
+          box.className = "empty";
+          box.textContent = "No events found for this memory ID.";
+          return;
+        }
+        box.className = "timeline";
+        for (const ev of events) {
+          const item = document.createElement("div");
+          item.className = "event-card";
+          const head = document.createElement("div");
+          head.className = "between";
+          const badge = document.createElement("span");
+          badge.className = "pill info";
+          badge.textContent = `${ev.event_type} · v${ev.version}`;
+          const ts = document.createElement("span");
+          ts.className = "mono";
+          ts.style.color = "var(--subtle)";
+          ts.textContent = `#${ev.event_id} · ${ev.created_at}`;
+          head.append(badge, ts);
+          const payload = document.createElement("pre");
+          payload.textContent = JSON.stringify(ev.payload, null, 2);
+          item.append(head, payload);
+          box.appendChild(item);
+        }
       } catch (err) {
-        el("historyOut").textContent = err.message;
+        toast(err.message, "err");
       }
     });
 
-    el("extractBtn").addEventListener("click", async () => {
-      el("extractMsg").textContent = "Queueing...";
+    el("toggleRawHist").addEventListener("click", () => {
+      const raw = el("historyRaw");
+      raw.style.display = raw.style.display === "none" ? "block" : "none";
+    });
+
+    el("metricsBtn").addEventListener("click", refreshStatus);
+
+    el("newTenantBtn").addEventListener("click", () => {
+      const id = crypto.randomUUID ? crypto.randomUUID() : DEFAULT_TENANT;
+      el("tenantId").value = id;
+      localStorage.setItem("memgo_tenant_id", id);
+      toast("Switched to new tenant " + id.slice(0, 8));
+    });
+
+    el("wipeBtn").addEventListener("click", async () => {
+      const tid = tenantId();
+      if (!window.confirm("Permanently wipe ALL data for tenant " + tid + "?")) return;
       try {
-        const resp = await api("POST", "/v1/memories/extract", {
-          tenant_id: el("tenantId").value.trim(),
-          text: el("extractText").value.trim()
-        });
-        el("extractText").value = "";
-        el("extractMsg").textContent = "Queued " + resp.task_id;
+        const res = await api("DELETE", "/v1/tenants/" + encodeURIComponent(tid));
+        el("searchResults").innerHTML = "";
+        toast(`Wiped ${res.deleted} memories for tenant`);
       } catch (err) {
-        el("extractMsg").textContent = err.message;
+        toast(err.message, "err");
       }
     });
 
-    el("metricsBtn").addEventListener("click", async () => {
-      const res = await fetch("/metrics");
-      el("metricsOut").textContent = await res.text();
-    });
-
-    checkHealth();
+    refreshStatus();
   </script>
 </body>
 </html>

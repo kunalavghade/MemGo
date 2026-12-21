@@ -494,7 +494,7 @@ func TestServerServesDashboard(t *testing.T) {
 	if !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("got content-type %q want text/html", rec.Header().Get("Content-Type"))
 	}
-	if !strings.Contains(rec.Body.String(), "MemGo Dashboard") {
+	if !strings.Contains(rec.Body.String(), "MemGo Console") {
 		t.Fatalf("dashboard html missing title")
 	}
 }
