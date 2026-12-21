@@ -107,8 +107,27 @@ func TestProjectorCreateReplayAndDelete(t *testing.T) {
 	if err := projector.HandleTask(ctx, task); err != nil {
 		t.Fatalf("replay task: %v", err)
 	}
-	if embedder.calls != 1 {
-		t.Fatalf("expected replay to be skipped, got %d embed calls", embedder.calls)
+	if embedder.calls != 2 {
+		t.Fatalf("expected out-of-order/replay task to project idempotently, got %d embed calls", embedder.calls)
+	}
+
+	earlierTask := models.Task{
+		ID:        "task-earlier",
+		QueueName: models.QueueIndexing,
+		Payload: map[string]any{
+			"tenant_id":   "t-1",
+			"memory_id":   "mem-1",
+			"memory_type": "preference",
+			"event_type":  "MemoryCreated",
+			"event_id":    int64(3),
+		},
+	}
+	if err := projector.HandleTask(ctx, earlierTask); err != nil {
+		t.Fatalf("out-of-order task: %v", err)
+	}
+	cpAfterEarlier, err := store.GetCheckpoint(ctx, "local-default", "t-1")
+	if err != nil || cpAfterEarlier != 5 {
+		t.Fatalf("checkpoint must not regress on earlier event_id, got %d err=%v want 5", cpAfterEarlier, err)
 	}
 
 	deleteTask := models.Task{

@@ -71,16 +71,6 @@ func (p *Projector) HandleTask(ctx context.Context, task models.Task) error {
 	}
 
 	profile := p.resolveProfile(tenantID, models.MemoryType(rawType))
-	if p.deps.Checkpoints != nil {
-		lastEventID, err := p.deps.Checkpoints.GetCheckpoint(ctx, profile.Name, tenantID)
-		if err != nil {
-			return fmt.Errorf("reading checkpoint for tenant %s: %w", tenantID, err)
-		}
-		if eventID <= lastEventID {
-			return nil
-		}
-	}
-
 	eventType := models.EventType(eventTypeStr)
 	if eventType == models.EventMemoryDeleted {
 		if err := p.deleteFromIndexes(ctx, profile, tenantID, memoryID); err != nil {
