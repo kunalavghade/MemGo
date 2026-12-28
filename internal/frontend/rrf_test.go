@@ -77,3 +77,31 @@ func TestFrequencyScoreBoostsRanking(t *testing.T) {
 		t.Fatalf("expected frequently accessed item first, got %+v", got)
 	}
 }
+
+func TestApplyRankingSignalsPreservesRelevanceOrder(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	items := []models.RankedMemory{
+		{
+			Memory: models.Memory{
+				ID:         "rank10-newer",
+				Importance: 1.0,
+				Confidence: 1.0,
+				UpdatedAt:  now,
+			},
+			Score: 1.0 / (60.0 + 10.0),
+		},
+		{
+			Memory: models.Memory{
+				ID:         "rank1-older",
+				Importance: 0.5,
+				Confidence: 0.8,
+				UpdatedAt:  now.Add(-30 * 24 * time.Hour),
+			},
+			Score: 1.0 / (60.0 + 1.0),
+		},
+	}
+	got := ApplyRankingSignals(items, now, DefaultRankingWeights())
+	if got[0].Memory.ID != "rank1-older" {
+		t.Fatalf("got top item %q want rank1-older (scores: %v vs %v)", got[0].Memory.ID, got[0].Score, got[1].Score)
+	}
+}

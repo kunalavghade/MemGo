@@ -818,6 +818,14 @@ func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]mode
 		spec.Isolation = profile.Isolation
 	}
 
+	candidateLimit := req.Limit * 3
+	if candidateLimit < 30 {
+		candidateLimit = 30
+	}
+	if candidateLimit > maxSearchLimit {
+		candidateLimit = maxSearchLimit
+	}
+
 	var tasks []func() outcome
 	vector := s.deps.Vector
 	if s.deps.VectorPool != nil && spec.Profile != "" {
@@ -831,7 +839,7 @@ func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]mode
 			defer cancel()
 			hits, err := vector.Search(storeCtx, spec, storage.VectorQuery{
 				Embedding: req.Embedding,
-				Limit:     req.Limit,
+				Limit:     candidateLimit,
 				Filter:    req.Filter,
 			})
 			return outcome{store: vector.Name(), hits: hits, err: err}
@@ -842,7 +850,7 @@ func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]mode
 		tasks = append(tasks, func() outcome {
 			storeCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
 			defer cancel()
-			hits, err := lexical.Search(storeCtx, req.TenantID, req.Query, req.Filter, req.Limit)
+			hits, err := lexical.Search(storeCtx, req.TenantID, req.Query, req.Filter, candidateLimit)
 			return outcome{store: lexical.Name(), hits: hits, err: err}
 		})
 	}

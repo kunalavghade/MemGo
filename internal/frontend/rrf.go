@@ -25,10 +25,10 @@ type RankingWeights struct {
 func DefaultRankingWeights() RankingWeights {
 	return RankingWeights{
 		RRF:           1.0,
-		Importance:    0.15,
-		Confidence:    0.10,
-		Recency:       0.10,
-		Frequency:     0.05,
+		Importance:    0.0015,
+		Confidence:    0.001,
+		Recency:       0.001,
+		Frequency:     0.0005,
 		HalfLifeHours: defaultHalfLifeHours,
 	}
 }
