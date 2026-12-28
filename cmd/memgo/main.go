@@ -349,6 +349,9 @@ func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, fun
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("initializing embedding provider %q: %w", cfg.EmbeddingProvider, err)
 	}
+	if cfg.EmbeddingCacheSize > 0 {
+		embedder = llm.NewCachedEmbedder(embedder, cfg.EmbeddingCacheSize)
+	}
 	chatCfg := llmCfg
 	if cfg.ChatURL != "" {
 		chatCfg.BaseURL = cfg.ChatURL

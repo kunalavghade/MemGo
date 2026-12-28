@@ -50,6 +50,7 @@ type Config struct {
 	ChatURL             string
 	ChatModel           string
 	EmbeddingDimensions int
+	EmbeddingCacheSize  int
 	EmbeddingAPIKey     string
 	RerankURL           string
 	RerankModel         string
@@ -144,6 +145,13 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.EmbeddingDimensions = v
+	}
+	if v, ok, err := readIntEnv("MEMGO_EMBEDDING_CACHE_SIZE"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.EmbeddingCacheSize = v
+	} else {
+		cfg.EmbeddingCacheSize = 256
 	}
 	if v, ok, err := readIntEnv("MEMGO_MAX_BATCH_SIZE"); err != nil {
 		errs = append(errs, err)
