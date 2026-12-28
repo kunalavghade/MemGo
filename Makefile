@@ -103,12 +103,12 @@ compose-down:
 stack-up:
 	POSTGRES_PORT=$(POSTGRES_PORT) \
 	MEMGO_EMBEDDING_PROVIDER=$(if $(filter llamacpp,$(PROFILE)),llamacpp,ollama) \
-	MEMGO_EMBEDDING_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp:8080,http://ollama:11434) \
+	MEMGO_EMBEDDING_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp:8080,$(if $(filter host-ollama,$(PROFILE)),http://host.docker.internal:11434,http://ollama:11434)) \
 	MEMGO_EMBEDDING_MODEL=$(MEMGO_EMBEDDING_MODEL) \
 	MEMGO_CHAT_URL=$(if $(filter llamacpp,$(PROFILE)),http://llamacpp-chat:8080,) \
 	MEMGO_CHAT_MODEL=$(MEMGO_CHAT_MODEL) \
 	MEMGO_EMBEDDING_DIMENSIONS=$(MEMGO_EMBEDDING_DIMENSIONS) \
-	docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) up -d --build
+	docker compose -f deployments/docker/docker-compose.yml $(if $(filter host-ollama,$(PROFILE)),,--profile $(PROFILE)) up -d --build
 	until curl -sf $(BASE_URL)/healthz >/dev/null; do sleep 1; done
 	@if [ "$(PROFILE)" = "ollama" ] || [ "$(PROFILE)" = "all" ]; then \
 		docker compose -f deployments/docker/docker-compose.yml --profile $(PROFILE) wait ollama-init; \
