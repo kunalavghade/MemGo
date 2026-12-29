@@ -122,3 +122,21 @@ func TestBoostQueryCoveragePromotesDirectEntityMatch(t *testing.T) {
 		t.Fatalf("got top item %q want gold (scores: %v vs %v)", got[0].Memory.ID, got[0].Score, got[1].Score)
 	}
 }
+
+func TestFuseRRFWeightedKeepsPrimaryRankAheadOfGraphExpansion(t *testing.T) {
+	vec := []models.ScoredHit{
+		{MemoryID: "gold", Score: 0.9, Source: "vector"},
+		{MemoryID: "neighbor", Score: 0.8, Source: "vector"},
+	}
+	lex := []models.ScoredHit{
+		{MemoryID: "gold", Score: 0.7, Source: "lexical"},
+	}
+	graph := []models.ScoredHit{
+		{MemoryID: "neighbor", Score: 1.0, Source: "graph"},
+		{MemoryID: "hop2", Score: 0.5, Source: "graph"},
+	}
+	fused := FuseRRFWeighted([][]models.ScoredHit{vec, lex, graph}, []float64{1.0, 1.0, 0.9}, 60, 3)
+	if len(fused) != 3 || fused[0].MemoryID != "gold" {
+		t.Fatalf("expected dual-source primary gold to stay #1 ahead of graph-boosted neighbor, got %+v", fused)
+	}
+}

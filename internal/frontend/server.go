@@ -715,8 +715,27 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			degraded = append(degraded, s.deps.Graph.Name())
 		} else if len(graphHits) > 0 {
-			resultSets = append(resultSets, graphHits)
-			fused = FuseRRF(resultSets, defaultRRFConstant, poolLimit)
+			seenPrimary := make(map[string]struct{})
+			for _, set := range resultSets {
+				for _, h := range set {
+					seenPrimary[h.MemoryID] = struct{}{}
+				}
+			}
+			novelGraphHits := make([]models.ScoredHit, 0, len(graphHits))
+			for _, h := range graphHits {
+				if _, exists := seenPrimary[h.MemoryID]; !exists {
+					novelGraphHits = append(novelGraphHits, h)
+				}
+			}
+			if len(novelGraphHits) > 0 {
+				weights := make([]float64, len(resultSets)+1)
+				for i := range resultSets {
+					weights[i] = 1.0
+				}
+				weights[len(resultSets)] = 0.9
+				resultSets = append(resultSets, novelGraphHits)
+				fused = FuseRRFWeighted(resultSets, weights, defaultRRFConstant, poolLimit)
+			}
 		}
 	}
 

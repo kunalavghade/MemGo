@@ -107,6 +107,10 @@ func frequencyScore(accessCount int64) float64 {
 }
 
 func FuseRRF(resultSets [][]models.ScoredHit, k float64, limit int) []models.ScoredHit {
+	return FuseRRFWeighted(resultSets, nil, k, limit)
+}
+
+func FuseRRFWeighted(resultSets [][]models.ScoredHit, weights []float64, k float64, limit int) []models.ScoredHit {
 	if k <= 0 {
 		k = defaultRRFConstant
 	}
@@ -121,13 +125,17 @@ func FuseRRF(resultSets [][]models.ScoredHit, k float64, limit int) []models.Sco
 	}
 	byID := make(map[string]accumulator, total)
 
-	for _, hits := range resultSets {
+	for i, hits := range resultSets {
+		w := 1.0
+		if i < len(weights) && weights[i] > 0 {
+			w = weights[i]
+		}
 		for rank, hit := range hits {
 			entry, ok := byID[hit.MemoryID]
 			if !ok {
 				entry.source = hit.Source
 			}
-			entry.score += 1.0 / (k + float64(rank+1))
+			entry.score += w / (k + float64(rank+1))
 			byID[hit.MemoryID] = entry
 		}
 	}
@@ -230,7 +238,7 @@ func BoostQueryCoverage(query string, items []models.RankedMemory) []models.Rank
 				}
 			}
 		}
-		boosted[i].Score += 0.008*coverage + 0.004*phraseMatch
+		boosted[i].Score += 0.0025*coverage + 0.0015*phraseMatch
 	}
 
 	slices.SortFunc(boosted, func(a, b models.RankedMemory) int {
