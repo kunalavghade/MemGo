@@ -13,7 +13,7 @@ from eval_common import (
     stratified_sample,
     write_report,
 )
-from run_locomo import format_turn_content
+from run_locomo import build_topic_links, format_turn_content
 
 
 class TestEvalCommon(unittest.TestCase):
@@ -35,6 +35,14 @@ class TestEvalCommon(unittest.TestCase):
         self.assertEqual(extract_memory_id({"memory": {"id": "m-1"}, "event_id": 2}), "m-1")
         self.assertEqual(extract_memory_id({"id": "m-2"}), "m-2")
         self.assertEqual(extract_memory_id({}), "")
+
+    def test_build_topic_links_chains_shared_topics(self):
+        records = [
+            ("m1", "session_1", "Caroline loves pottery classes"),
+            ("m2", "session_2", "Caroline went swimming"),
+            ("m3", "session_3", "Caroline finished her pottery mug"),
+        ]
+        self.assertEqual(build_topic_links(records, {"caroline"}), [("m1", "m3")])
 
     def test_format_turn_content(self):
         self.assertEqual(format_turn_content("[May 1] ", "Alice", "Hi", []), "[May 1] Alice: Hi")

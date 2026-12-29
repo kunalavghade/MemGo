@@ -109,7 +109,7 @@ def extract_memory_id(resp: Dict[str, Any]) -> str:
 
 
 class OllamaChatClient:
-    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5:1.5b", timeout: float = 30.0) -> None:
+    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5:1.5b", timeout: float = 90.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
@@ -118,7 +118,8 @@ class OllamaChatClient:
         payload = json.dumps({
             "model": self.model,
             "stream": False,
-            "options": {"temperature": 0.0},
+            "keep_alive": "10m",
+            "options": {"temperature": 0.0, "num_predict": 160},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},

@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -48,6 +49,45 @@ def iter_sessions(conversation: Dict[str, Any]) -> List[Dict[str, Any]]:
     return sessions
 
 
+TOPIC_STOPWORDS = {
+    "about", "after", "again", "always", "another", "around", "because", "before", "being", "between",
+    "could", "didn", "doesn", "doing", "every", "first", "found", "going", "gonna", "great", "having",
+    "hello", "inside", "little", "maybe", "might", "never", "other", "really", "right", "should", "since",
+    "somebody", "something", "sometimes", "still", "thank", "thanks", "their", "there", "these", "thing",
+    "things", "think", "those", "though", "through", "today", "tomorrow", "totally", "until", "using",
+    "wanna", "where", "which", "while", "would", "yesterday", "yourself",
+}
+
+
+def extract_topic_tokens(text: str, excluded: set) -> List[str]:
+    tokens = []
+    seen = set()
+    for tok in re.findall(r"[a-zA-Z]{5,}", text.lower()):
+        if tok in TOPIC_STOPWORDS or tok in excluded or tok in seen:
+            continue
+        seen.add(tok)
+        tokens.append(tok)
+    return tokens
+
+
+def build_topic_links(turn_records: List[tuple], speakers: set) -> List[tuple]:
+    buckets: Dict[str, List[str]] = defaultdict(list)
+    for memory_id, _session_key, raw_text in turn_records:
+        for tok in extract_topic_tokens(raw_text, speakers):
+            buckets[tok].append(memory_id)
+    links = []
+    seen_pairs = set()
+    for mem_ids in buckets.values():
+        if len(mem_ids) < 2 or len(mem_ids) > 10:
+            continue
+        for i in range(len(mem_ids) - 1):
+            pair = (mem_ids[i], mem_ids[i + 1])
+            if pair[0] != pair[1] and pair not in seen_pairs:
+                seen_pairs.add(pair)
+                links.append(pair)
+    return links
+
+
 def format_turn_content(date_prefix: str, speaker: str, text: str, context_lines: List[str]) -> str:
     current = f"{speaker}: {text}"
     if not context_lines:
@@ -84,6 +124,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
         last_event_id = 0
 
         try:
+            turn_records = []
+            speakers = set()
             for session in sessions:
                 date_prefix = f"[{session['date_time']}] " if session["date_time"] else ""
                 history_lines: List[str] = []
@@ -94,6 +136,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     text = str(turn.get("text", "")).strip()
                     if not text:
                         continue
+                    speakers.add(speaker.lower())
                     dia_id = str(turn.get("dia_id", ""))
                     window = history_lines[-args.context_window :] if args.context_window > 0 else []
                     content = format_turn_content(date_prefix, speaker, text, window)
@@ -109,11 +152,16 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     memory_id = extract_memory_id(resp)
                     if memory_id:
                         session_turn_ids.append(memory_id)
+                        turn_records.append((memory_id, session["session_key"], text))
                         if args.link_adjacent and prev_memory_id:
                             client.link_memories(tenant_id, prev_memory_id, memory_id, "next_turn")
                         prev_memory_id = memory_id
                 if args.session_summary and chat_client is not None and history_lines:
-                    summary_text = chat_client.summarize_session(session["date_time"], history_lines)
+                    try:
+                        summary_text = chat_client.summarize_session(session["date_time"], history_lines)
+                    except Exception as exc:
+                        print(f"[sample {sample_idx}] warning: session_summary failed: {exc}", file=sys.stderr)
+                        summary_text = ""
                     if summary_text:
                         ms, resp = client.create_memory(
                             tenant_id=tenant_id,
@@ -127,6 +175,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
                         sum_id = extract_memory_id(resp)
                         if args.link_adjacent and sum_id and session_turn_ids:
                             client.link_memories(tenant_id, sum_id, session_turn_ids[0], "summarizes")
+            if args.link_entities and turn_records:
+                for src_id, dst_id in build_topic_links(turn_records, speakers):
+                    client.link_memories(tenant_id, src_id, dst_id, "shared_topic")
 
             if args.settle_seconds > 0:
                 time.sleep(args.settle_seconds)
@@ -234,6 +285,7 @@ def main() -> int:
     parser.add_argument("--settle-seconds", type=float, default=0.0)
     parser.add_argument("--context-window", type=int, default=0)
     parser.add_argument("--link-adjacent", action="store_true")
+    parser.add_argument("--link-entities", action="store_true")
     parser.add_argument("--session-summary", action="store_true")
     parser.add_argument("--llm-eval", action="store_true")
     parser.add_argument("--llm-url", default=os.environ.get("OLLAMA_URL", "http://localhost:11434"))
