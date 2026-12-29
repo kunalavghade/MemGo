@@ -84,30 +84,30 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [x] Retries on failure: Matching service automatically re-queues tasks if an LLM times out.
 
 ### Phase 4: Event-Sourced Conflict Resolution
-- [ ] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
-- [ ] Use a specialized worker queue to resolve conflicts via LLM decision-making.
+- [x] Detect conflicts via the History event log when concurrent workers attempt to update the same memory.
+- [x] Use a specialized worker queue to resolve conflicts via LLM decision-making (`internal/worker/conflict.go`).
 
 ### Phase 5: Memory Types & Scopes
-- [ ] Isolate memories by Tenant, Agent, and Session.
-- [ ] Classify memories: Profile, Preferences, Skills, Semantic, and Episodic.
+- [ ] Isolate memories by Tenant, Agent, and Session (`tenant_id` enforced; `agent_id` column present; session scope pending).
+- [x] Classify memories: Profile, Preferences, Skills, Semantic, and Episodic.
 
 ### Phase 6: Pluggable Storage & Scatter-Gather Retrieval
 - [x] Build `VectorStore`, `LexicalStore`, `MetadataStore`, and `GraphStore` Go interfaces with driver registry and profile pool.
 - [x] Scatter-gather in the Frontend service across Vector, Lexical, and Graph stores simultaneously with `degraded_stores` fallback.
-- [ ] Merge, rerank, and return context to the agent in milliseconds (RRF + weighted signals done; cross-encoder reranking pending).
+- [x] Merge, rerank, and return context to the agent in milliseconds (RRF + weighted signals + `HTTPReranker` wired via `MEMGO_RERANK_*`).
 
 ### Phase 7: Background Reflection & Garbage Collection
 - [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
-- [ ] Run deduplication, compression, and TTL forgetting sweeps automatically without external cron tools (TTL forgetting sweeps done; dedup/compression pending).
+- [x] Run deduplication, compression, and TTL forgetting sweeps automatically without external cron tools (`SweepExpired`, `CompressMemories`, and `DeduplicateMemories`).
 
 ### Phase 8: SDKs
 - [x] **Go SDK** (Native, `pkg/sdk/`).
 - [ ] Python, TypeScript, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Rust pending).
 
 ### Phase 9: Providers & Integrations
-- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.
-- [ ] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
-- [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j, Apache AGE (Pluggable).
+- [ ] **LLMs:** OpenAI, Gemini, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace done; Claude and Grok pending.
+- [x] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
+- [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j (Pluggable) done; Apache AGE pending.
 - [ ] **Frameworks:** LangChain, CrewAI, AutoGen, Mastra.
 
 ---

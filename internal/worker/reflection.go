@@ -61,6 +61,15 @@ func (r *Reflector) HandleTask(ctx context.Context, task models.Task) error {
 		_, err := r.CompressMemories(ctx, tenantID, ids, task.ID)
 		return err
 	}
+	if action, _ := task.Payload["action"].(string); action == "deduplicate" {
+		tenantID, _ := task.Payload["tenant_id"].(string)
+		batchSize := r.deps.BatchSize
+		if requested := int(readInt64(task.Payload, "batch_size")); requested > 0 {
+			batchSize = min(requested, r.deps.BatchSize)
+		}
+		_, err := r.DeduplicateMemories(ctx, tenantID, batchSize)
+		return err
+	}
 	batchSize := r.deps.BatchSize
 	if requested := int(readInt64(task.Payload, "batch_size")); requested > 0 {
 		batchSize = min(requested, r.deps.BatchSize)
@@ -278,6 +287,96 @@ func (r *Reflector) SweepExpired(ctx context.Context, batchSize int) (int, error
 			})
 			if err != nil {
 				return deleted, fmt.Errorf("enqueueing delete projection for expired memory %s: %w", mem.ID, err)
+			}
+		}
+		deleted++
+	}
+	return deleted, nil
+}
+
+func normalizeDedupKey(content string) string {
+	return strings.ToLower(strings.Join(strings.Fields(content), " "))
+}
+
+func (r *Reflector) DeduplicateMemories(ctx context.Context, tenantID string, batchSize int) (int, error) {
+	if tenantID == "" {
+		return 0, fmt.Errorf("tenant_id is required for deduplication: %w", models.ErrInvalidInput)
+	}
+	if r.deps.Metadata == nil || r.deps.History == nil {
+		return 0, fmt.Errorf("reflector deduplication dependencies not configured: %w", models.ErrNonRetryable)
+	}
+	if batchSize <= 0 {
+		batchSize = r.deps.BatchSize
+	}
+
+	ids, err := r.deps.Metadata.FilterIDs(ctx, tenantID, nil, batchSize)
+	if err != nil {
+		return 0, fmt.Errorf("listing memory ids for deduplication: %w", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	memories, err := r.deps.Metadata.GetByIDs(ctx, tenantID, ids)
+	if err != nil {
+		return 0, fmt.Errorf("loading memories for deduplication: %w", err)
+	}
+
+	seen := make(map[string]models.Memory, len(memories))
+	deleted := 0
+	for _, mem := range memories {
+		key := normalizeDedupKey(mem.Content)
+		if key == "" {
+			continue
+		}
+		existing, ok := seen[key]
+		if !ok {
+			seen[key] = mem
+			continue
+		}
+		keeper, victim := existing, mem
+		if mem.Importance > existing.Importance || (mem.Importance == existing.Importance && mem.UpdatedAt.After(existing.UpdatedAt)) {
+			keeper, victim = mem, existing
+		}
+		seen[key] = keeper
+
+		event, err := r.deps.History.Append(ctx, history.AppendRequest{
+			MemoryID:        victim.ID,
+			TenantID:        tenantID,
+			EventType:       models.EventMemoryDeleted,
+			ExpectedVersion: victim.Version,
+			Payload: map[string]any{
+				"memory_type": victim.MemoryType,
+				"reason":      "deduplicated",
+				"kept_id":     keeper.ID,
+			},
+		})
+		if err != nil {
+			if errors.Is(err, models.ErrConflict) {
+				continue
+			}
+			return deleted, fmt.Errorf("appending dedup delete event for memory %s: %w", victim.ID, err)
+		}
+		if err := r.deps.Metadata.Delete(ctx, tenantID, victim.ID); err != nil {
+			if errors.Is(err, models.ErrNotFound) {
+				continue
+			}
+			return deleted, fmt.Errorf("deleting duplicate memory %s: %w", victim.ID, err)
+		}
+		if r.deps.Matching != nil {
+			_, err := r.deps.Matching.Enqueue(ctx, models.Task{
+				ID:        hashUUID(fmt.Sprintf("dedup-del:%s:%d", victim.ID, event.EventID)),
+				QueueName: models.QueueIndexing,
+				Payload: map[string]any{
+					"tenant_id":   tenantID,
+					"memory_id":   victim.ID,
+					"memory_type": victim.MemoryType,
+					"event_type":  models.EventMemoryDeleted,
+					"version":     event.Version,
+					"event_id":    event.EventID,
+				},
+			})
+			if err != nil {
+				return deleted, fmt.Errorf("enqueueing delete projection for duplicate memory %s: %w", victim.ID, err)
 			}
 		}
 		deleted++

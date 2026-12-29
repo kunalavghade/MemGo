@@ -169,3 +169,66 @@ func TestReflectorCompressMemories(t *testing.T) {
 		t.Fatalf("expected 5 events (2 create + 1 summary create + 2 delete), got %d err=%v", len(events), err)
 	}
 }
+
+func TestReflectorDeduplicateMemories(t *testing.T) {
+	store := memory.NewStore()
+	hist := history.NewService(store)
+	matcher := matching.NewService(store)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	inputs := []models.Memory{
+		{ID: "dup-low", TenantID: "t-d", MemoryType: models.MemoryTypeSemantic, Content: "Prefers  Go   channels", Importance: 0.4, UpdatedAt: now},
+		{ID: "dup-high", TenantID: "t-d", MemoryType: models.MemoryTypeSemantic, Content: "prefers go channels", Importance: 0.9, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "unique", TenantID: "t-d", MemoryType: models.MemoryTypeSemantic, Content: "lives in Pune", Importance: 0.5, UpdatedAt: now},
+	}
+	for _, m := range inputs {
+		ev, err := hist.Append(ctx, history.AppendRequest{
+			MemoryID:        m.ID,
+			TenantID:        m.TenantID,
+			EventType:       models.EventMemoryCreated,
+			ExpectedVersion: 0,
+		})
+		if err != nil {
+			t.Fatalf("append %s: %v", m.ID, err)
+		}
+		m.Version = ev.Version
+		m.LastEventID = ev.EventID
+		if _, err := store.Create(ctx, m); err != nil {
+			t.Fatalf("create %s: %v", m.ID, err)
+		}
+	}
+
+	reflector := worker.NewReflector(worker.ReflectorDeps{
+		Metadata: store,
+		History:  hist,
+		Matching: matcher,
+	})
+	if err := reflector.HandleTask(ctx, models.Task{
+		ID:        "dedup-1",
+		QueueName: models.QueueReflection,
+		Payload: map[string]any{
+			"action":    "deduplicate",
+			"tenant_id": "t-d",
+		},
+	}); err != nil {
+		t.Fatalf("deduplicate task failed: %v", err)
+	}
+
+	if _, err := store.GetByID(ctx, "t-d", "dup-low"); err == nil {
+		t.Fatalf("expected lower-importance duplicate dup-low to be deleted")
+	}
+	if _, err := store.GetByID(ctx, "t-d", "dup-high"); err != nil {
+		t.Fatalf("expected higher-importance dup-high to be kept, got %v", err)
+	}
+	if _, err := store.GetByID(ctx, "t-d", "unique"); err != nil {
+		t.Fatalf("expected unique memory to be kept, got %v", err)
+	}
+	task, err := matcher.Poll(ctx, models.QueueIndexing)
+	if err != nil {
+		t.Fatalf("expected delete projection task, got %v", err)
+	}
+	if task.Payload["memory_id"] != "dup-low" || task.Payload["event_type"] != models.EventMemoryDeleted {
+		t.Fatalf("unexpected dedup projection task: %+v", task.Payload)
+	}
+}
