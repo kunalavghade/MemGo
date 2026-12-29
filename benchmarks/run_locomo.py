@@ -17,6 +17,7 @@ from eval_common import (
     default_base_url,
     extract_memory_id,
     latency_summary,
+    resolve_relative_dates,
     session_recall_and_rr,
     split_evidence_ids,
     write_report,
@@ -138,6 +139,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                         continue
                     speakers.add(speaker.lower())
                     dia_id = str(turn.get("dia_id", ""))
+                    if args.anchor_dates and session["date_time"]:
+                        text = resolve_relative_dates(text, session["date_time"])
                     window = history_lines[-args.context_window :] if args.context_window > 0 else []
                     content = format_turn_content(date_prefix, speaker, text, window)
                     history_lines.append(f"{speaker}: {text}")
@@ -215,7 +218,10 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
                 recall, rr = session_recall_and_rr(evidence, retrieved_dias)
                 if args.llm_eval and chat_client is not None:
-                    generated = chat_client.answer_question(question, retrieved_texts)
+                    try:
+                        generated = chat_client.answer_question(question, retrieved_texts)
+                    except Exception:
+                        generated = ""
                     hit = 1.0 if answer_hit(answer, [generated]) else 0.0
                 else:
                     hit = 1.0 if answer_hit(answer, retrieved_texts) else 0.0
@@ -286,6 +292,7 @@ def main() -> int:
     parser.add_argument("--context-window", type=int, default=0)
     parser.add_argument("--link-adjacent", action="store_true")
     parser.add_argument("--link-entities", action="store_true")
+    parser.add_argument("--anchor-dates", action="store_true")
     parser.add_argument("--session-summary", action="store_true")
     parser.add_argument("--llm-eval", action="store_true")
     parser.add_argument("--llm-url", default=os.environ.get("OLLAMA_URL", "http://localhost:11434"))

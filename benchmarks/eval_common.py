@@ -6,6 +6,7 @@ import statistics
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -106,6 +107,76 @@ def extract_memory_id(resp: Dict[str, Any]) -> str:
     if isinstance(inner, dict) and inner.get("id"):
         return str(inner["id"])
     return str(resp.get("id") or "")
+
+
+WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+
+
+def parse_anchor_date(date_str: str) -> Optional[datetime]:
+    raw = str(date_str or "").strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"^\d{1,2}:\d{2}\s*(?:am|pm)\s+on\s+", "", raw, flags=re.I).strip()
+    for fmt in ("%d %B, %Y", "%d %B %Y", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(cleaned, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _fmt_dmy(dt: datetime) -> str:
+    return f"{dt.day} {dt.strftime('%B %Y')}"
+
+
+def resolve_relative_dates(text: str, date_str: str) -> str:
+    anchor = parse_anchor_date(date_str)
+    if anchor is None or not text:
+        return text
+    notes: List[str] = []
+    lower = text.lower()
+    anchor_dmy = _fmt_dmy(anchor)
+
+    if re.search(r"\byesterday\b", lower):
+        notes.append(_fmt_dmy(anchor - timedelta(days=1)))
+    if re.search(r"\btoday\b", lower):
+        notes.append(anchor_dmy)
+    if re.search(r"\btomorrow\b", lower):
+        notes.append(_fmt_dmy(anchor + timedelta(days=1)))
+    if re.search(r"\blast\s+year\b", lower):
+        notes.append(str(anchor.year - 1))
+    if re.search(r"\bthis\s+year\b", lower):
+        notes.append(str(anchor.year))
+    if re.search(r"\blast\s+month\b", lower):
+        first_of_month = anchor.replace(day=1)
+        prev_month = first_of_month - timedelta(days=1)
+        notes.append(prev_month.strftime("%B %Y"))
+    if re.search(r"\blast\s+week\b", lower):
+        notes.append(f"the week before {anchor_dmy}")
+        notes.append(_fmt_dmy(anchor - timedelta(days=7)))
+    for m in re.finditer(r"\b(?:last|this)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", lower):
+        day_name = m.group(1)
+        target_wd = WEEKDAYS[day_name]
+        delta = (anchor.weekday() - target_wd) % 7
+        if delta == 0:
+            delta = 7
+        notes.append(f"the {day_name} before {anchor_dmy}")
+        notes.append(_fmt_dmy(anchor - timedelta(days=delta)))
+    for m in re.finditer(r"\b(\d+)\s+years?\s+ago\b", lower):
+        notes.append(str(anchor.year - int(m.group(1))))
+
+    if not notes:
+        return text
+    deduped = list(dict.fromkeys(notes))
+    return f"{text} [dates: {'; '.join(deduped)}]"
 
 
 class OllamaChatClient:

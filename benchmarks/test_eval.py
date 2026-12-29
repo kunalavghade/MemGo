@@ -8,6 +8,7 @@ from eval_common import (
     answer_hit,
     extract_memory_id,
     latency_summary,
+    resolve_relative_dates,
     session_recall_and_rr,
     split_evidence_ids,
     stratified_sample,
@@ -30,6 +31,15 @@ class TestEvalCommon(unittest.TestCase):
         recall_miss, rr_miss = session_recall_and_rr(["s9"], ["s1", "s2"])
         self.assertEqual(recall_miss, 0.0)
         self.assertEqual(rr_miss, 0.0)
+
+    def test_resolve_relative_dates(self):
+        out = resolve_relative_dates("I went to support group yesterday and painted last year.", "1:56 pm on 8 May, 2023")
+        self.assertIn("7 May 2023", out)
+        self.assertIn("2022", out)
+
+        out2 = resolve_relative_dates("I ran a race last sunday.", "1:14 pm on 25 May, 2023")
+        self.assertIn("the sunday before 25 May 2023", out2)
+        self.assertIn("21 May 2023", out2)
 
     def test_extract_memory_id(self):
         self.assertEqual(extract_memory_id({"memory": {"id": "m-1"}, "event_id": 2}), "m-1")
