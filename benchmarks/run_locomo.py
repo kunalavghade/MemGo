@@ -46,6 +46,14 @@ def iter_sessions(conversation: Dict[str, Any]) -> List[Dict[str, Any]]:
     return sessions
 
 
+def format_turn_content(date_prefix: str, speaker: str, text: str, context_lines: List[str]) -> str:
+    current = f"{speaker}: {text}"
+    if not context_lines:
+        return f"{date_prefix}{current}"
+    joined = " | ".join(context_lines + [current])
+    return f"{date_prefix}{joined}"
+
+
 def run_benchmark(args: argparse.Namespace) -> int:
     data_path = Path(args.data)
     if not data_path.exists():
@@ -75,13 +83,17 @@ def run_benchmark(args: argparse.Namespace) -> int:
         try:
             for session in sessions:
                 date_prefix = f"[{session['date_time']}] " if session["date_time"] else ""
+                history_lines: List[str] = []
+                prev_memory_id = ""
                 for turn in session["turns"]:
                     speaker = turn.get("speaker", "Speaker")
                     text = str(turn.get("text", "")).strip()
                     if not text:
                         continue
                     dia_id = str(turn.get("dia_id", ""))
-                    content = f"{date_prefix}{speaker}: {text}"
+                    window = history_lines[-args.context_window :] if args.context_window > 0 else []
+                    content = format_turn_content(date_prefix, speaker, text, window)
+                    history_lines.append(f"{speaker}: {text}")
                     ms, resp = client.create_memory(
                         tenant_id=tenant_id,
                         content=content,
@@ -90,6 +102,11 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     )
                     ingest_lats.append(ms)
                     last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
+                    memory_id = str(resp.get("id", ""))
+                    if args.link_adjacent and prev_memory_id and memory_id:
+                        client.link_memories(tenant_id, prev_memory_id, memory_id, "next_turn")
+                    if memory_id:
+                        prev_memory_id = memory_id
 
             if args.settle_seconds > 0:
                 time.sleep(args.settle_seconds)
@@ -191,6 +208,8 @@ def main() -> int:
     parser.add_argument("--max-qa", type=int, default=0)
     parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="session")
     parser.add_argument("--settle-seconds", type=float, default=0.0)
+    parser.add_argument("--context-window", type=int, default=0)
+    parser.add_argument("--link-adjacent", action="store_true")
     parser.add_argument("--keep-data", action="store_true")
     return run_benchmark(parser.parse_args())
 

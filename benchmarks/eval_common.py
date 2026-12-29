@@ -86,6 +86,20 @@ class BenchClient:
         except urllib.error.HTTPError:
             pass
 
+    def link_memories(
+        self,
+        tenant_id: str,
+        memory_id: str,
+        related_memory_id: str,
+        relation_type: str = "next_turn",
+    ) -> Tuple[float, Dict[str, Any]]:
+        return self._call(
+            "POST",
+            f"/v1/memories/{memory_id}/links",
+            tenant_id,
+            {"related_memory_id": related_memory_id, "relation_type": relation_type},
+        )
+
 
 def normalize_text(text: str) -> str:
     lowered = str(text).lower()

@@ -12,6 +12,7 @@ from eval_common import (
     stratified_sample,
     write_report,
 )
+from run_locomo import format_turn_content
 
 
 class TestEvalCommon(unittest.TestCase):
@@ -28,6 +29,13 @@ class TestEvalCommon(unittest.TestCase):
         recall_miss, rr_miss = session_recall_and_rr(["s9"], ["s1", "s2"])
         self.assertEqual(recall_miss, 0.0)
         self.assertEqual(rr_miss, 0.0)
+
+    def test_format_turn_content(self):
+        self.assertEqual(format_turn_content("[May 1] ", "Alice", "Hi", []), "[May 1] Alice: Hi")
+        self.assertEqual(
+            format_turn_content("[May 1] ", "Bob", "Yes!", ["Alice: Do you like Go?"]),
+            "[May 1] Alice: Do you like Go? | Bob: Yes!",
+        )
 
     def test_split_evidence_ids(self):
         self.assertEqual(split_evidence_ids(["D1:3", "D8:6; D9:17", "  "]), ["D1:3", "D8:6", "D9:17"])
