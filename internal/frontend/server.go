@@ -694,20 +694,29 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	resultSets, degraded := s.scatterGather(r.Context(), req)
 	degraded = append(preDegraded, degraded...)
 
-	fused := FuseRRF(resultSets, defaultRRFConstant, req.Limit)
+	poolLimit := req.Limit * 2
+	if poolLimit < 20 {
+		poolLimit = 20
+	}
+	if poolLimit > maxSearchLimit {
+		poolLimit = maxSearchLimit
+	}
+
+	fused := FuseRRF(resultSets, defaultRRFConstant, poolLimit)
 	if s.deps.Graph != nil && len(fused) > 0 {
-		seedIDs := make([]string, len(fused))
-		for i, hit := range fused {
-			seedIDs[i] = hit.MemoryID
+		seedCount := min(len(fused), 5)
+		seedIDs := make([]string, seedCount)
+		for i := 0; i < seedCount; i++ {
+			seedIDs[i] = fused[i].MemoryID
 		}
 		graphCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
-		graphHits, err := s.deps.Graph.Traverse(graphCtx, req.TenantID, seedIDs, 2, req.Limit)
+		graphHits, err := s.deps.Graph.Traverse(graphCtx, req.TenantID, seedIDs, 2, poolLimit)
 		cancel()
 		if err != nil {
 			degraded = append(degraded, s.deps.Graph.Name())
 		} else if len(graphHits) > 0 {
 			resultSets = append(resultSets, graphHits)
-			fused = FuseRRF(resultSets, defaultRRFConstant, req.Limit)
+			fused = FuseRRF(resultSets, defaultRRFConstant, poolLimit)
 		}
 	}
 
@@ -742,6 +751,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items = ApplyRankingSignals(items, time.Now().UTC(), DefaultRankingWeights())
+	if req.Query != "" && len(items) > 1 {
+		items = BoostQueryCoverage(req.Query, items)
+	}
 	if s.deps.Reranker != nil && req.Query != "" && len(items) > 1 {
 		rerankCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
 		reranked, err := s.deps.Reranker.Rerank(rerankCtx, req.Query, items)
@@ -753,10 +765,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			items = reranked
 		}
 	}
+	if len(items) > req.Limit {
+		items = items[:req.Limit]
+	}
 
-	if len(ids) > 0 {
+	returnedIDs := make([]string, len(items))
+	for i, item := range items {
+		returnedIDs[i] = item.Memory.ID
+	}
+	if len(returnedIDs) > 0 {
 		if recorder, ok := s.deps.Metadata.(AccessRecorder); ok {
-			_ = recorder.RecordAccess(r.Context(), req.TenantID, ids)
+			_ = recorder.RecordAccess(r.Context(), req.TenantID, returnedIDs)
 		}
 	}
 

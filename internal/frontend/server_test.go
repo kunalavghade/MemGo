@@ -554,3 +554,38 @@ func TestServerWipeTenant(t *testing.T) {
 		t.Fatalf("expected t-keep memory preserved, got err=%v", err)
 	}
 }
+
+func TestSearchTrimsToLimitAfterRankingAndBoost(t *testing.T) {
+	store := memory.NewStore()
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		id := "m-" + string(rune('a'+i))
+		content := "support group scheduling note"
+		if i == 5 {
+			content = "Caroline attended the LGBTQ support group on 7 May 2023"
+		}
+		_, _ = store.Create(ctx, models.Memory{ID: id, TenantID: "t-trim", MemoryType: models.MemoryTypeSemantic, Content: content, Version: 1})
+		_ = store.UpsertLexicalBatch(ctx, "t-trim", []models.LexicalDoc{{MemoryID: id, TenantID: "t-trim", Content: content, Version: 1}})
+	}
+
+	srv := frontend.NewServer(frontend.Dependencies{
+		Metadata: store,
+		Lexical:  lexicalAdapter{store: store},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/memories/search", bytes.NewBufferString(`{"tenant_id":"t-trim","query":"Caroline LGBTQ support group","limit":2}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status %d", rec.Code)
+	}
+	var out models.SearchResult
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(out.Items) != 2 {
+		t.Fatalf("got %d items want 2", len(out.Items))
+	}
+	if out.Items[0].Memory.ID != "m-f" {
+		t.Fatalf("expected exact boosted match m-f first, got %q", out.Items[0].Memory.ID)
+	}
+}

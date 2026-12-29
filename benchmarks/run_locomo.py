@@ -11,8 +11,10 @@ from typing import Any, Dict, List
 
 from eval_common import (
     BenchClient,
+    OllamaChatClient,
     answer_hit,
     default_base_url,
+    extract_memory_id,
     latency_summary,
     session_recall_and_rr,
     split_evidence_ids,
@@ -65,6 +67,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         samples = samples[: args.max_samples]
 
     client = BenchClient(args.base_url, api_key=os.environ.get("MEMGO_API_KEY", ""))
+    chat_client = OllamaChatClient(args.llm_url, args.llm_model) if (args.session_summary or args.llm_eval) else None
     ingest_lats: List[float] = []
     search_lats: List[float] = []
     cat_stats: Dict[str, Dict[str, float]] = defaultdict(lambda: {"count": 0, "recall": 0.0, "rr": 0.0, "ans_hit": 0.0})
@@ -84,6 +87,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
             for session in sessions:
                 date_prefix = f"[{session['date_time']}] " if session["date_time"] else ""
                 history_lines: List[str] = []
+                session_turn_ids: List[str] = []
                 prev_memory_id = ""
                 for turn in session["turns"]:
                     speaker = turn.get("speaker", "Speaker")
@@ -102,11 +106,27 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     )
                     ingest_lats.append(ms)
                     last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
-                    memory_id = str(resp.get("id", ""))
-                    if args.link_adjacent and prev_memory_id and memory_id:
-                        client.link_memories(tenant_id, prev_memory_id, memory_id, "next_turn")
+                    memory_id = extract_memory_id(resp)
                     if memory_id:
+                        session_turn_ids.append(memory_id)
+                        if args.link_adjacent and prev_memory_id:
+                            client.link_memories(tenant_id, prev_memory_id, memory_id, "next_turn")
                         prev_memory_id = memory_id
+                if args.session_summary and chat_client is not None and history_lines:
+                    summary_text = chat_client.summarize_session(session["date_time"], history_lines)
+                    if summary_text:
+                        ms, resp = client.create_memory(
+                            tenant_id=tenant_id,
+                            content=f"{date_prefix}Session Summary: {summary_text}",
+                            memory_type="semantic",
+                            metadata={"session": session["session_key"], "kind": "session_summary"},
+                            importance=0.85,
+                        )
+                        ingest_lats.append(ms)
+                        last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
+                        sum_id = extract_memory_id(resp)
+                        if args.link_adjacent and sum_id and session_turn_ids:
+                            client.link_memories(tenant_id, sum_id, session_turn_ids[0], "summarizes")
 
             if args.settle_seconds > 0:
                 time.sleep(args.settle_seconds)
@@ -135,7 +155,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     min_event_id=last_event_id if args.consistency in ("session", "strong") else 0,
                 )
                 search_lats.append(ms)
-                if resp.get("degraded"):
+                if resp.get("degraded_stores"):
                     degraded_count += 1
 
                 items = resp.get("items", [])
@@ -143,7 +163,11 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 retrieved_dias = [str((it["memory"].get("metadata") or {}).get("dia_id", "")) for it in items]
 
                 recall, rr = session_recall_and_rr(evidence, retrieved_dias)
-                hit = 1.0 if answer_hit(answer, retrieved_texts) else 0.0
+                if args.llm_eval and chat_client is not None:
+                    generated = chat_client.answer_question(question, retrieved_texts)
+                    hit = 1.0 if answer_hit(answer, [generated]) else 0.0
+                else:
+                    hit = 1.0 if answer_hit(answer, retrieved_texts) else 0.0
 
                 total_q += 1
                 total_recall += recall
@@ -210,6 +234,10 @@ def main() -> int:
     parser.add_argument("--settle-seconds", type=float, default=0.0)
     parser.add_argument("--context-window", type=int, default=0)
     parser.add_argument("--link-adjacent", action="store_true")
+    parser.add_argument("--session-summary", action="store_true")
+    parser.add_argument("--llm-eval", action="store_true")
+    parser.add_argument("--llm-url", default=os.environ.get("OLLAMA_URL", "http://localhost:11434"))
+    parser.add_argument("--llm-model", default=os.environ.get("MEMGO_CHAT_MODEL", "qwen2.5:1.5b"))
     parser.add_argument("--keep-data", action="store_true")
     return run_benchmark(parser.parse_args())
 

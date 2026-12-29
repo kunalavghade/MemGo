@@ -96,8 +96,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 min_event_id=last_event_id if args.consistency in ("session", "strong") else 0,
             )
             search_lats.append(ms)
-            if resp.get("degraded"):
-                print(f"[question {idx}] warning: degraded={resp['degraded']}", file=sys.stderr)
+            if resp.get("degraded_stores"):
+                print(f"[question {idx}] warning: degraded={resp['degraded_stores']}", file=sys.stderr)
 
             items = resp.get("items", [])
             retrieved_texts = [it["memory"]["content"] for it in items]

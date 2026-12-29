@@ -6,6 +6,7 @@ from pathlib import Path
 from eval_common import (
     analyze_improvements,
     answer_hit,
+    extract_memory_id,
     latency_summary,
     session_recall_and_rr,
     split_evidence_ids,
@@ -29,6 +30,11 @@ class TestEvalCommon(unittest.TestCase):
         recall_miss, rr_miss = session_recall_and_rr(["s9"], ["s1", "s2"])
         self.assertEqual(recall_miss, 0.0)
         self.assertEqual(rr_miss, 0.0)
+
+    def test_extract_memory_id(self):
+        self.assertEqual(extract_memory_id({"memory": {"id": "m-1"}, "event_id": 2}), "m-1")
+        self.assertEqual(extract_memory_id({"id": "m-2"}), "m-2")
+        self.assertEqual(extract_memory_id({}), "")
 
     def test_format_turn_content(self):
         self.assertEqual(format_turn_content("[May 1] ", "Alice", "Hi", []), "[May 1] Alice: Hi")

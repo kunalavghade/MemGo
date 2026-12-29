@@ -101,6 +101,55 @@ class BenchClient:
         )
 
 
+def extract_memory_id(resp: Dict[str, Any]) -> str:
+    inner = resp.get("memory")
+    if isinstance(inner, dict) and inner.get("id"):
+        return str(inner["id"])
+    return str(resp.get("id") or "")
+
+
+class OllamaChatClient:
+    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5:1.5b", timeout: float = 30.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout = timeout
+
+    def chat(self, system_prompt: str, user_prompt: str) -> str:
+        payload = json.dumps({
+            "model": self.model,
+            "stream": False,
+            "options": {"temperature": 0.0},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            self.base_url + "/api/chat",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            parsed = json.loads(resp.read())
+        return str(((parsed.get("message") or {}).get("content")) or "").strip()
+
+    def summarize_session(self, date_time: str, turns: List[str]) -> str:
+        transcript = "\n".join(turns)[:6000]
+        date_note = f"Session timestamp: {date_time}\n" if date_time else ""
+        return self.chat(
+            "Summarize this conversation session into 2-4 dense factual sentences listing explicit entities, activities, preferences, plans, and resolved ISO/calendar dates. Plain text only.",
+            f"{date_note}{transcript}",
+        )
+
+    def answer_question(self, question: str, contexts: List[str]) -> str:
+        joined = "\n".join(f"[{i+1}] {c}" for i, c in enumerate(contexts[:10]))
+        return self.chat(
+            "Answer the question concisely using ONLY the retrieved memories. If the answer is unknown, say unknown. Keep answers under 20 words.",
+            f"Memories:\n{joined}\n\nQuestion: {question}",
+        )
+
+
 def normalize_text(text: str) -> str:
     lowered = str(text).lower()
     cleaned = re.sub(r"[^a-z0-9\s]", " ", lowered)

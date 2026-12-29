@@ -105,3 +105,20 @@ func TestApplyRankingSignalsPreservesRelevanceOrder(t *testing.T) {
 		t.Fatalf("got top item %q want rank1-older (scores: %v vs %v)", got[0].Memory.ID, got[0].Score, got[1].Score)
 	}
 }
+
+func TestBoostQueryCoveragePromotesDirectEntityMatch(t *testing.T) {
+	items := []models.RankedMemory{
+		{
+			Memory: models.Memory{ID: "neighbor", Content: "Caroline went to the park on Sunday."},
+			Score:  0.0164,
+		},
+		{
+			Memory: models.Memory{ID: "gold", Content: "Caroline went to the LGBTQ support group on 7 May 2023."},
+			Score:  0.0156,
+		},
+	}
+	got := BoostQueryCoverage("When did Caroline go to the LGBTQ support group?", items)
+	if got[0].Memory.ID != "gold" {
+		t.Fatalf("got top item %q want gold (scores: %v vs %v)", got[0].Memory.ID, got[0].Score, got[1].Score)
+	}
+}
