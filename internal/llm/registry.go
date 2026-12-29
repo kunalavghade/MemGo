@@ -64,6 +64,7 @@ func newDefaultRegistry() *Registry {
 	r.Register("gemini", openGemini)
 	r.Register("cohere", openCohere)
 	r.Register("huggingface", openHuggingFace)
+	r.Register("grok", openGrok)
 	return r
 }
 
@@ -112,6 +113,22 @@ func OpenCompleter(cfg Config) (Completer, error) {
 			Timeout:    cfg.Timeout,
 			Client:     cfg.Client,
 		})
+	case "grok":
+		if strings.TrimSpace(cfg.BaseURL) == "" {
+			cfg.BaseURL = "https://api.x.ai"
+		}
+		return llmcpp.New(llmcpp.Config{
+			BaseURL:    cfg.BaseURL,
+			Model:      cfg.Model,
+			ChatModel:  cfg.ChatModel,
+			Dimensions: cfg.Dimensions,
+			APIKey:     cfg.APIKey,
+			BatchSize:  cfg.BatchSize,
+			Timeout:    cfg.Timeout,
+			Client:     cfg.Client,
+		})
+	case "claude", "anthropic":
+		return openAnthropicCompleter(cfg)
 	default:
 		return nil, fmt.Errorf("chat completion not supported for provider %q", provider)
 	}

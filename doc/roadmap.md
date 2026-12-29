@@ -105,7 +105,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [ ] Python, TypeScript, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Rust pending).
 
 ### Phase 9: Providers & Integrations
-- [ ] **LLMs:** OpenAI, Gemini, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace done; Claude and Grok pending.
+- [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
 - [x] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
 - [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j (Pluggable) done; Apache AGE pending.
 - [ ] **Frameworks:** LangChain, CrewAI, AutoGen, Mastra.

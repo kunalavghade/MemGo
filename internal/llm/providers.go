@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/llmcpp"
 )
 
 const (
@@ -232,4 +233,125 @@ func openHuggingFace(cfg Config) (Embedder, error) {
 		err := h.postJSON(ctx, "/embed", headers, map[string]any{"inputs": texts}, &resp)
 		return resp, err
 	})
+}
+
+func openGrok(cfg Config) (Embedder, error) {
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		cfg.BaseURL = "https://api.x.ai"
+	}
+	return openOpenAICompatible(cfg)
+}
+
+type anthropicCompleter struct {
+	baseURL string
+	model   string
+	apiKey  string
+	client  *http.Client
+}
+
+func openAnthropicCompleter(cfg Config) (Completer, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = "https://api.anthropic.com"
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, fmt.Errorf("invalid anthropic base url %q: %w", cfg.BaseURL, models.ErrInvalidInput)
+	}
+	model := strings.TrimSpace(cfg.ChatModel)
+	if model == "" {
+		model = strings.TrimSpace(cfg.Model)
+	}
+	if model == "" {
+		return nil, fmt.Errorf("anthropic model is required: %w", models.ErrInvalidInput)
+	}
+	apiKey := strings.TrimSpace(cfg.APIKey)
+	if apiKey == "" {
+		return nil, fmt.Errorf("anthropic api key is required: %w", models.ErrInvalidInput)
+	}
+	client := cfg.Client
+	if client == nil {
+		timeout := cfg.Timeout
+		if timeout <= 0 {
+			timeout = defaultTimeout
+		}
+		client = &http.Client{Timeout: timeout}
+	}
+	return &anthropicCompleter{
+		baseURL: baseURL,
+		model:   model,
+		apiKey:  apiKey,
+		client:  client,
+	}, nil
+}
+
+func (a *anthropicCompleter) Complete(ctx context.Context, messages []llmcpp.ChatMessage) (string, error) {
+	var systemParts []string
+	chatMsgs := make([]map[string]string, 0, len(messages))
+	for _, msg := range messages {
+		if msg.Role == "system" {
+			systemParts = append(systemParts, msg.Content)
+			continue
+		}
+		role := msg.Role
+		if role != "user" && role != "assistant" {
+			role = "user"
+		}
+		chatMsgs = append(chatMsgs, map[string]string{"role": role, "content": msg.Content})
+	}
+	body := map[string]any{
+		"model":      a.model,
+		"max_tokens": 1024,
+		"messages":   chatMsgs,
+	}
+	if len(systemParts) > 0 {
+		body["system"] = strings.Join(systemParts, "\n")
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("encoding anthropic request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/v1/messages", bytes.NewReader(raw))
+	if err != nil {
+		return "", fmt.Errorf("creating anthropic request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", a.apiKey)
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("calling anthropic messages: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return "", fmt.Errorf("reading anthropic response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("anthropic status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var parsed struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return "", fmt.Errorf("decoding anthropic response: %w", err)
+	}
+	for _, block := range parsed.Content {
+		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+			return block.Text, nil
+		}
+	}
+	return "", fmt.Errorf("anthropic returned empty content")
+}
+
+func (a *anthropicCompleter) Close() error {
+	if a.client != nil {
+		a.client.CloseIdleConnections()
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/llmcpp"
 )
 
 type roundTripFunc func(req *http.Request) (*http.Response, error)
@@ -30,7 +31,7 @@ func mockClient(handler http.Handler) *http.Client {
 
 func TestRegistryListsAllProviders(t *testing.T) {
 	got := DefaultRegistry().Providers()
-	want := []string{"cohere", "gemini", "huggingface", "llamacpp", "ollama", "openai"}
+	want := []string{"cohere", "gemini", "grok", "huggingface", "llamacpp", "ollama", "openai"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got providers %v want %v", got, want)
 	}
@@ -78,6 +79,14 @@ func TestProvidersEmbedBatch(t *testing.T) {
 			wantVal:  "Bearer hf-key",
 			respBody: [][]float32{{0.1, 0.2}, {0.3, 0.4}},
 		},
+		{
+			name:     "grok openai compatible",
+			cfg:      Config{Provider: "grok", BaseURL: "http://grok.local", Model: "grok-embed", Dimensions: 2, APIKey: "xai-key"},
+			wantPath: "/v1/embeddings",
+			wantHdr:  "Authorization",
+			wantVal:  "Bearer xai-key",
+			respBody: map[string]any{"data": []map[string]any{{"index": 0, "embedding": []float32{0.1, 0.2}}, {"index": 1, "embedding": []float32{0.3, 0.4}}}},
+		},
 	}
 
 	for _, tc := range cases {
@@ -114,5 +123,45 @@ func TestProvidersEmbedBatch(t *testing.T) {
 				t.Fatalf("unexpected vectors: %+v", vecs)
 			}
 		})
+	}
+}
+
+func TestClaudeCompleterMessagesAPI(t *testing.T) {
+	var gotPath string
+	var gotKey string
+	var gotSystem string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotKey = r.Header.Get("x-api-key")
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotSystem, _ = req["system"].(string)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]string{{"type": "text", "text": "claude ok"}},
+		})
+	})
+
+	comp, err := OpenCompleter(Config{
+		Provider:  "claude",
+		BaseURL:   "http://anthropic.local",
+		ChatModel: "claude-sonnet-4-20250514",
+		APIKey:    "sk-ant-test",
+		Client:    mockClient(handler),
+	})
+	if err != nil {
+		t.Fatalf("open claude completer: %v", err)
+	}
+	defer func() { _ = comp.Close() }()
+
+	out, err := comp.Complete(context.Background(), []llmcpp.ChatMessage{
+		{Role: "system", Content: "be concise"},
+		{Role: "user", Content: "hello"},
+	})
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if out != "claude ok" || gotPath != "/v1/messages" || gotKey != "sk-ant-test" || gotSystem != "be concise" {
+		t.Fatalf("unexpected result out=%q path=%q key=%q system=%q", out, gotPath, gotKey, gotSystem)
 	}
 }
