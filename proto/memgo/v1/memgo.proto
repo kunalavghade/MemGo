@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package memgo.v1;
+
+option go_package = "github.com/kunalavghade/MemGo/internal/grpcapi;grpcapi";
+
+service MemoryService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc CreateMemory(CreateMemoryRequest) returns (Memory);
+  rpc GetMemory(GetMemoryRequest) returns (Memory);
+  rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+  rpc SearchMemories(SearchMemoriesRequest) returns (SearchMemoriesResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+}
+
+message Memory {
+  string id = 1;
+  string tenant_id = 2;
+  string memory_type = 3;
+  string content = 4;
+  double importance = 5;
+  double confidence = 6;
+  int64 version = 7;
+  int64 event_id = 8;
+  string metadata_json = 9;
+}
+
+message CreateMemoryRequest {
+  string tenant_id = 1;
+  string memory_type = 2;
+  string content = 3;
+  double importance = 4;
+  double confidence = 5;
+  string metadata_json = 6;
+}
+
+message GetMemoryRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteMemoryRequest {
+  string tenant_id = 1;
+  string id = 2;
+}
+
+message DeleteMemoryResponse {
+  bool deleted = 1;
+}
+
+message SearchMemoriesRequest {
+  string tenant_id = 1;
+  string query = 2;
+  int32 limit = 3;
+  string consistency = 4;
+  string memory_type = 5;
+  string filter_json = 6;
+}
+
+message ScoredMemory {
+  Memory memory = 1;
+  double score = 2;
+  string source = 3;
+}
+
+message SearchMemoriesResponse {
+  repeated ScoredMemory items = 1;
+  repeated string degraded_stores = 2;
+}

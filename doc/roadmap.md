@@ -69,7 +69,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
 
 ### Phase 1: Core Engine & Single Binary Foundation
 - [x] Build the single CLI entrypoint (`memgo start --role=all`).
-- [ ] Implement the **Frontend** API layer (HTTP done; gRPC pending).
+- [x] Implement the **Frontend** API layer (HTTP REST + gRPC `memgo.v1.MemoryService` on `:9090`).
 - [x] Implement the **History** service for appending memory events to Postgres.
 - [x] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment.
 

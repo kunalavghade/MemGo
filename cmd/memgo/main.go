@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/kunalavghade/MemGo/internal/config"
 	"github.com/kunalavghade/MemGo/internal/frontend"
+	"github.com/kunalavghade/MemGo/internal/grpcapi"
 	"github.com/kunalavghade/MemGo/internal/history"
 	"github.com/kunalavghade/MemGo/internal/llm"
 	"github.com/kunalavghade/MemGo/internal/matching"
@@ -233,6 +235,28 @@ func run(args []string, logger *slog.Logger) error {
 				logger.Error("http shutdown failed", "error", err)
 			}
 		}()
+
+		if cfg.GRPCAddr != "" {
+			grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
+			if err != nil {
+				return fmt.Errorf("listening grpc on %s: %w", cfg.GRPCAddr, err)
+			}
+			grpcServer := grpcapi.NewGRPCServer(srv.Handler(), cfg.APIKey, cfg.RequestTimeout)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				logger.Info("memgo grpc listening", "role", cfg.Role, "addr", cfg.GRPCAddr)
+				if err := grpcServer.Serve(grpcLis); err != nil {
+					errCh <- fmt.Errorf("grpc server failed: %w", err)
+				}
+			}()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-ctx.Done()
+				grpcServer.GracefulStop()
+			}()
+		}
 	}
 
 	select {
