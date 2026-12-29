@@ -79,15 +79,24 @@ func (g *GraphStore) Traverse(ctx context.Context, tenantID string, startIDs []s
 	}
 
 	rows, err := g.pool.Query(ctx, `
-		WITH RECURSIVE walk AS (
-			SELECT related_memory_id, 1 AS depth
+		WITH RECURSIVE undirected AS (
+			SELECT memory_id AS src, related_memory_id AS dst
 			FROM memory_links
-			WHERE tenant_id = $1 AND memory_id = ANY($2::uuid[])
+			WHERE tenant_id = $1
 			UNION
-			SELECT ml.related_memory_id, w.depth + 1
-			FROM memory_links ml
-			JOIN walk w ON ml.memory_id = w.related_memory_id
-			WHERE ml.tenant_id = $1 AND w.depth < $3
+			SELECT related_memory_id AS src, memory_id AS dst
+			FROM memory_links
+			WHERE tenant_id = $1
+		),
+		walk AS (
+			SELECT u.dst AS related_memory_id, 1 AS depth
+			FROM undirected u
+			WHERE u.src = ANY($2::uuid[])
+			UNION
+			SELECT u.dst AS related_memory_id, w.depth + 1
+			FROM undirected u
+			JOIN walk w ON u.src = w.related_memory_id
+			WHERE w.depth < $3
 		)
 		SELECT related_memory_id::text, MAX(1.0 / depth::float8) AS score
 		FROM walk

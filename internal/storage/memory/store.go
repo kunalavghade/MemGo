@@ -407,23 +407,66 @@ func (s *Store) DeleteMemory(_ context.Context, tenantID string, memoryID string
 	return nil
 }
 
-func (s *Store) Traverse(_ context.Context, tenantID string, startIDs []string, _ int, limit int) ([]models.ScoredHit, error) {
+func (s *Store) Traverse(_ context.Context, tenantID string, startIDs []string, maxDepth int, limit int) ([]models.ScoredHit, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	seen := make(map[string]struct{})
-	hits := make([]models.ScoredHit, 0)
+	if maxDepth <= 0 {
+		maxDepth = 2
+	}
+	adj := make(map[string]map[string]struct{})
+	prefix := tenantID + "\x00"
+	for k, edges := range s.edges {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		for _, edge := range edges {
+			if adj[edge.MemoryID] == nil {
+				adj[edge.MemoryID] = make(map[string]struct{})
+			}
+			if adj[edge.RelatedMemoryID] == nil {
+				adj[edge.RelatedMemoryID] = make(map[string]struct{})
+			}
+			adj[edge.MemoryID][edge.RelatedMemoryID] = struct{}{}
+			adj[edge.RelatedMemoryID][edge.MemoryID] = struct{}{}
+		}
+	}
+	seeds := make(map[string]struct{}, len(startIDs))
+	type qItem struct {
+		id    string
+		depth int
+	}
+	var queue []qItem
 	for _, id := range startIDs {
-		for _, edge := range s.edges[memoryKey(tenantID, id)] {
-			if _, ok := seen[edge.RelatedMemoryID]; ok {
+		if _, ok := seeds[id]; !ok {
+			seeds[id] = struct{}{}
+			queue = append(queue, qItem{id: id, depth: 0})
+		}
+	}
+	bestDepth := make(map[string]int)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur.depth >= maxDepth {
+			continue
+		}
+		for neighbor := range adj[cur.id] {
+			if _, isSeed := seeds[neighbor]; isSeed {
 				continue
 			}
-			seen[edge.RelatedMemoryID] = struct{}{}
-			hits = append(hits, models.ScoredHit{
-				MemoryID: edge.RelatedMemoryID,
-				Score:    1.0,
-				Source:   "graph:" + s.Name(),
-			})
+			nextDepth := cur.depth + 1
+			if prev, ok := bestDepth[neighbor]; !ok || nextDepth < prev {
+				bestDepth[neighbor] = nextDepth
+				queue = append(queue, qItem{id: neighbor, depth: nextDepth})
+			}
 		}
+	}
+	hits := make([]models.ScoredHit, 0, len(bestDepth))
+	for id, depth := range bestDepth {
+		hits = append(hits, models.ScoredHit{
+			MemoryID: id,
+			Score:    1.0 / float64(depth),
+			Source:   "graph:" + s.Name(),
+		})
 	}
 	return sortAndLimit(hits, limit), nil
 }

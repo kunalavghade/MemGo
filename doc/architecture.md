@@ -113,7 +113,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 1: Core Engine & Single Binary Foundation
 - [x] Build the single CLI entrypoint (`memgo start --role=all`).
-- [ ] Implement the **Frontend** API layer (HTTP done; gRPC pending).
+- [x] Implement the **Frontend** API layer (HTTP REST + gRPC `memgo.v1.MemoryService`).
 - [x] Implement the **History** service for appending memory events to Postgres.
 - [x] Setup Dockerfile and Kubernetes Helm charts for easy multi-role deployment.
 
@@ -135,19 +135,19 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Build pipeline: `New Memory → Vector Search → Duplicate threshold → QueueConflict` inside `Extractor`.
 
 ### Phase 6: Memory Ranking
-- [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback` (RRF + importance + confidence + recency done; frequency/feedback pending).
-- [ ] Redis/Dragonfly caching layer or in-memory LRU cache for instantly retrieving top-ranked memories.
+- [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback` (RRF + importance + confidence + recency + frequency done; feedback pending).
+- [x] Redis/Dragonfly caching layer or in-memory LRU cache (`llm.NewCachedEmbedder`, `MEMGO_EMBEDDING_CACHE_SIZE`).
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
 - [x] Build `MetadataStore`, `VectorStore` (`pgvector`, `Qdrant`, `ChromaDB`, `Milvus`, `Pinecone`, `Weaviate`), `LexicalStore`, and `GraphStore` (`postgres_links`, `Neo4j`) Go interfaces with `Capabilities()` negotiation and a build-tag-gated driver registry.
 - [x] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
 - [x] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill support (`BackfillTenant`).
 - [x] Scatter-gather in the Frontend service with per-store timeouts and `degraded_stores` partial responses across Vector, Lexical, and Graph stores.
-- [ ] Build hybrid RRF fusion, cross-encoder reranking, and context building (RRF fusion done; cross-encoder reranking pending).
+- [x] Build hybrid RRF fusion, cross-encoder reranking (`HTTPReranker`), and context building.
 
 ### Phase 8: Background Reflection (Cron Workers)
 - [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
-- [x] Periodic tasks: TTL sweeps and memory summarization/compression (`action: "compress"`).
+- [x] Periodic tasks: TTL sweeps, deduplication (`DeduplicateMemories`), and memory summarization/compression (`action: "compress"`).
 
 ### Phase 9: Forgetting Policies
 - [x] Background garbage collection sweeps for TTLs (`Reflector.SweepExpired`).
@@ -167,11 +167,11 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Python, TypeScript, Java, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Java/Rust pending).
 
 ### Phase 14 & 15: Providers & Integrations
-- [ ] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Llama, Qwen.
+- [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
 - [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, CrewAI, AutoGen, Haystack, Mastra.
 
 ### Phase 16: High-Throughput APIs
-- [ ] Expose REST (for ease of use) and gRPC (for high-speed agent-to-agent communication).
+- [x] Expose REST (for ease of use) and gRPC (`memgo.v1.MemoryService` on `:9090`).
 
 ### Phase 17: Dashboard
 - [x] Embedded single-binary dashboard at `GET /` (create, search, links, history, live `/metrics`).
@@ -182,7 +182,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 19: Security
 - [ ] Mutual TLS (mTLS) between MemGo components.
-- [ ] JWT, OAuth, GDPR delete endpoints, and parallel PII masking sweeps.
+- [ ] JWT, OAuth, GDPR delete endpoints (`DELETE /v1/tenants/{id}` done), and parallel PII masking sweeps (JWT/OAuth & PII pending).
 
 ### Phase 20: Enterprise Scalability
 - [ ] HPA (Horizontal Pod Autoscaling) for workers based on queue depth.
