@@ -45,6 +45,9 @@ type IndexSpec struct {
 type VectorRecord struct {
 	MemoryID   string
 	TenantID   string
+	AgentID    string
+	Namespace  string
+	SessionID  string
 	MemoryType models.MemoryType
 	Version    int64
 	Embedding  []float32

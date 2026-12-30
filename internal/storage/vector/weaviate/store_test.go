@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,5 +126,42 @@ func TestErrorsInsideSuccessfulResponsesAreReported(t *testing.T) {
 	}
 	if _, err := store.Search(t.Context(), spec, storage.VectorQuery{Embedding: []float32{1}}); err == nil || !strings.Contains(err.Error(), "no such class") {
 		t.Errorf("search: got %v", err)
+	}
+}
+
+func TestOlderClassGainsTokensAndKeepsItsVectorsFindable(t *testing.T) {
+	var addedProperty string
+	store, err := New(Config{BaseURL: "http://weaviate.local:8080", Client: mockClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if r.Body != nil {
+			body, _ = io.ReadAll(r.Body)
+		}
+		switch {
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"class":"MemGoMemory","properties":[{"name":"memory_id"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/properties"):
+			addedProperty = string(body)
+		case strings.Contains(string(body), "operator:And"):
+			_, _ = w.Write([]byte(`{"data":{"Get":{"MemGoMemory":[{"memory_id":"mine","filter_tokens":["x"],"_additional":{"distance":0.5}}]}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":{"Get":{"MemGoMemory":[
+				{"memory_id":"theirs","filter_tokens":["y"],"_additional":{"distance":0.1}},
+				{"memory_id":"older","filter_tokens":null,"_additional":{"distance":0.25}}]}}}`))
+		}
+	}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := store.Search(t.Context(), storage.IndexSpec{TenantID: "t-1"}, storage.VectorQuery{
+		Embedding: []float32{1}, Scope: models.SearchScope{AgentID: "a"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(addedProperty, tokensProperty) {
+		t.Errorf("the older class did not gain %s: %q", tokensProperty, addedProperty)
+	}
+	if len(hits) != 2 || hits[0].MemoryID != "older" || hits[1].MemoryID != "mine" {
+		t.Fatalf("got %+v want older then mine", hits)
 	}
 }

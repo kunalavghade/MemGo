@@ -160,7 +160,7 @@ make smoke-down
 
 `make smoke-down` also deletes the test data. Image versions are pinned in `deployments/docker/docker-compose.smoke.yml`.
 
-Every vector driver must pass the same checks in `internal/storage/storagetest`: ranking and scores for each distance, metadata filters, updates, deletes, large batches and tenant separation. Pinecone has no local server, so it is only tested against a fake one.
+Every vector driver must pass the same checks in `internal/storage/storagetest`: ranking and scores for each distance, metadata and agent filters, vectors written by older versions, updates, deletes, large batches and tenant separation. Pinecone has no local server, so it is only tested against a fake one.
 
 ---
 

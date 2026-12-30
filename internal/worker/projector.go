@@ -99,7 +99,15 @@ func (p *Projector) HandleTask(ctx context.Context, task models.Task) error {
 	return p.advance(ctx, profile.Name, tenantID, eventID, "active")
 }
 
-func (p *Projector) BackfillTenant(ctx context.Context, events EventReader, tenantID string, profile storage.Profile, batchSize int) (int, error) {
+type BackfillRequest struct {
+	TenantID  string
+	Profile   storage.Profile
+	BatchSize int
+	FromStart bool
+}
+
+func (p *Projector) BackfillTenant(ctx context.Context, events EventReader, req BackfillRequest) (int, error) {
+	tenantID, profile, batchSize := req.TenantID, req.Profile, req.BatchSize
 	if tenantID == "" || profile.Name == "" || events == nil {
 		return 0, fmt.Errorf("tenant_id, profile name, and event reader are required: %w", models.ErrInvalidInput)
 	}
@@ -108,7 +116,7 @@ func (p *Projector) BackfillTenant(ctx context.Context, events EventReader, tena
 	}
 
 	var cursor int64
-	if p.deps.Checkpoints != nil {
+	if p.deps.Checkpoints != nil && !req.FromStart {
 		existing, err := p.deps.Checkpoints.GetCheckpoint(ctx, profile.Name, tenantID)
 		if err != nil {
 			return 0, fmt.Errorf("reading backfill checkpoint: %w", err)
@@ -187,6 +195,9 @@ func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile
 		err = vector.UpsertBatch(ctx, spec, []storage.VectorRecord{{
 			MemoryID:   mem.ID,
 			TenantID:   mem.TenantID,
+			AgentID:    mem.AgentID,
+			Namespace:  mem.Namespace,
+			SessionID:  mem.SessionID,
 			MemoryType: mem.MemoryType,
 			Version:    mem.Version,
 			Embedding:  embedding,

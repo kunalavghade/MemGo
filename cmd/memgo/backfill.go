@@ -11,6 +11,7 @@ import (
 
 	"github.com/kunalavghade/MemGo/internal/config"
 	"github.com/kunalavghade/MemGo/internal/storage"
+	"github.com/kunalavghade/MemGo/internal/worker"
 )
 
 func runBackfill(args []string, logger *slog.Logger) error {
@@ -23,6 +24,7 @@ func runBackfill(args []string, logger *slog.Logger) error {
 	tenantID := fs.String("tenant", "", "tenant UUID to backfill")
 	profileName := fs.String("profile", cfg.DefaultProfile, "target storage profile name")
 	batchSize := fs.Int("batch-size", cfg.MaxBatchSize, "events per replay batch")
+	reindex := fs.Bool("reindex", false, "write every memory again instead of resuming")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parsing backfill flags: %w", err)
 	}
@@ -57,7 +59,12 @@ func runBackfill(args []string, logger *slog.Logger) error {
 	}
 
 	projector := newProjector(cfg, deps, routing)
-	processed, err := projector.BackfillTenant(ctx, deps.events, *tenantID, target, *batchSize)
+	processed, err := projector.BackfillTenant(ctx, deps.events, worker.BackfillRequest{
+		TenantID:  *tenantID,
+		Profile:   target,
+		BatchSize: *batchSize,
+		FromStart: *reindex,
+	})
 	if err != nil {
 		return fmt.Errorf("backfilling tenant %s to profile %s: %w", *tenantID, target.Name, err)
 	}

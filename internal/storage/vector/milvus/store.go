@@ -23,6 +23,7 @@ const (
 	DriverName       = "milvus"
 	defaultBatchMax  = 512
 	defaultTimeout   = 10 * time.Second
+	ownFields        = 8
 	maxResponseBytes = 4 << 20
 )
 
@@ -166,12 +167,15 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 
 		data := make([]map[string]any, len(chunk))
 		for i, rec := range chunk {
-			row := make(map[string]any, len(rec.Metadata)+5)
+			row := make(map[string]any, len(rec.Metadata)+ownFields)
 			for k, v := range rec.Metadata {
 				row[k] = v
 			}
 			row["id"] = rec.MemoryID
 			row["vector"] = rec.Embedding
+			for _, field := range rec.ScopeFields() {
+				row[field.Name] = field.Value
+			}
 			row["tenant_id"] = rec.TenantID
 			row["memory_type"] = string(rec.MemoryType)
 			row["version"] = rec.Version
@@ -234,7 +238,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"limit":          limit,
 		"outputFields":   []string{"id"},
 	}
-	expr, err := buildFilterExpr(spec, query.Scope.Metadata)
+	expr, err := buildFilterExpr(spec, query.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -342,12 +346,23 @@ func distanceToScore(metric storage.DistanceMetric, distance float64) float64 {
 	return distance
 }
 
-func buildFilterExpr(spec storage.IndexSpec, filter map[string]any) (string, error) {
-	clauses := make([]string, 0, len(filter)+1)
+func scopeClause(field storage.Field) string {
+	clause := fmt.Sprintf("$meta[%q] == %q", field.Name, field.Value)
+	if !field.MissingInOlderVector {
+		return clause
+	}
+	return fmt.Sprintf("(%s || not exists $meta[%q])", clause, field.Name)
+}
+
+func buildFilterExpr(spec storage.IndexSpec, scope models.SearchScope) (string, error) {
+	clauses := make([]string, 0, len(scope.Metadata)+ownFields)
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
 		clauses = append(clauses, fmt.Sprintf("tenant_id == %q", spec.TenantID))
 	}
-	for k, v := range filter {
+	for _, field := range storage.ScopeFilters(scope) {
+		clauses = append(clauses, scopeClause(field))
+	}
+	for k, v := range scope.Metadata {
 		switch typed := v.(type) {
 		case string:
 			clauses = append(clauses, fmt.Sprintf("$meta[%q] == %q", k, typed))

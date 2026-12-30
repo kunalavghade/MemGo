@@ -17,6 +17,8 @@ const (
 	contractTimeout = 90 * time.Second
 	scoreTolerance  = 0.02
 	dimensions      = 3
+	searchLimit     = 10
+	crowdSize       = 150
 )
 
 var runs atomic.Int64
@@ -28,10 +30,17 @@ var (
 	nearestFirst = [][]float32{pointingX, leaningX, pointingY}
 )
 
-func RunVectorStore(t *testing.T, open func(t *testing.T) storage.VectorStore) {
+type VectorDriver struct {
+	Open             func(t *testing.T) storage.VectorStore
+	WriteOlderVector func(ctx context.Context, store storage.VectorStore, spec storage.IndexSpec, record storage.VectorRecord) error
+}
+
+func RunVectorStore(t *testing.T, driver VectorDriver) {
 	t.Helper()
 	cases := map[string]func(*vectorCase){
 		"filters by metadata":             testMetadataFilter,
+		"filters by owner":                testOwnerFilter,
+		"finds an owner in a large crowd": testOwnerInCrowd,
 		"accepts nested and null values":  testNestedMetadata,
 		"replaces an updated memory":      testReplace,
 		"keeps tenants apart":             testTenants,
@@ -39,13 +48,16 @@ func RunVectorStore(t *testing.T, open func(t *testing.T) storage.VectorStore) {
 		"deletes from an empty index":     testDeleteFromEmptyIndex,
 		"writes more than one full batch": testLargeBatch,
 	}
-	for _, metric := range open(t).Capabilities().DistanceMetrics {
+	if driver.WriteOlderVector != nil {
+		cases["finds vectors stored before owners were"] = func(c *vectorCase) { testOlderVectors(c, driver) }
+	}
+	for _, metric := range driver.Open(t).Capabilities().DistanceMetrics {
 		cases["ranks by "+string(metric)] = func(c *vectorCase) { testRanking(c, metric) }
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			run(newVectorCase(t, open(t)))
+			run(newVectorCase(t, driver.Open(t)))
 		})
 	}
 }
@@ -100,13 +112,18 @@ func (c *vectorCase) write(spec storage.IndexSpec, records ...storage.VectorReco
 
 func (c *vectorCase) search(spec storage.IndexSpec, filter map[string]any) []models.ScoredHit {
 	c.Helper()
+	return c.searchScope(spec, models.SearchScope{Metadata: filter})
+}
+
+func (c *vectorCase) searchScope(spec storage.IndexSpec, scope models.SearchScope) []models.ScoredHit {
+	c.Helper()
 	hits, err := c.store.Search(c.ctx, spec, storage.VectorQuery{
 		Embedding: pointingX,
-		Limit:     10,
-		Scope:     models.SearchScope{Metadata: filter},
+		Limit:     searchLimit,
+		Scope:     scope,
 	})
 	if err != nil {
-		c.Fatalf("search with filter %v: %v", filter, err)
+		c.Fatalf("search in %+v: %v", scope, err)
 	}
 	return hits
 }
@@ -221,13 +238,76 @@ func testDeleteFromEmptyIndex(c *vectorCase) {
 
 func testLargeBatch(c *vectorCase) {
 	total := c.store.Capabilities().MaxBatchSize + 1
+	c.write(c.spec, c.arcTowardsX(total)...)
+	c.wantFirst(c.search(c.spec, nil), total-1)
+}
+
+func testOwnerFilter(c *vectorCase) {
+	mine := c.record(0, pointingX, map[string]any{"agent_id": "from-metadata"})
+	mine.AgentID, mine.Namespace, mine.SessionID = `agent "a"`, "work", "s-1"
+	theirs := c.record(1, leaningX, nil)
+	theirs.AgentID, theirs.Namespace, theirs.SessionID = "agent-b", "home", "s-2"
+	theirs.MemoryType = models.MemoryTypeEpisodic
+	ownerless := c.record(2, pointingY, nil)
+	c.write(c.spec, mine, theirs, ownerless)
+
+	for _, scope := range []models.SearchScope{
+		{AgentID: mine.AgentID},
+		{Namespace: mine.Namespace},
+		{SessionID: mine.SessionID},
+		{AgentID: mine.AgentID, Namespace: mine.Namespace, SessionID: mine.SessionID, MemoryType: mine.MemoryType},
+		{Metadata: map[string]any{"agent_id": "from-metadata"}},
+	} {
+		c.wantFound(c.searchScope(c.spec, scope), 0)
+	}
+	c.wantFound(c.searchScope(c.spec, models.SearchScope{MemoryType: models.MemoryTypeEpisodic}), 1)
+	c.wantFound(c.searchScope(c.spec, models.SearchScope{AgentID: mine.AgentID, Namespace: theirs.Namespace}))
+}
+
+func testOwnerInCrowd(c *vectorCase) {
+	records := c.arcTowardsX(crowdSize)
+	for i := range records {
+		records[i].AgentID = "crowd"
+	}
+	records[0].AgentID = "quiet"
+	c.write(c.spec, records...)
+	c.wantFound(c.searchScope(c.spec, models.SearchScope{AgentID: "quiet"}), 0)
+}
+
+func testOlderVectors(c *vectorCase, driver VectorDriver) {
+	older := c.record(0, leaningX, nil)
+	if err := driver.WriteOlderVector(c.ctx, c.store, c.spec, older); err != nil {
+		c.Fatalf("writing an older vector: %v", err)
+	}
+	reopened := driver.Open(c.T)
+	c.Cleanup(func() { _ = reopened.Close() })
+	c.store = reopened
+
+	theirs := c.record(1, pointingX, nil)
+	theirs.AgentID = "agent-b"
+	mine := c.record(2, pointingY, nil)
+	mine.AgentID = "agent-a"
+	c.write(c.spec, theirs, mine)
+	scope := models.SearchScope{AgentID: "agent-a"}
+	c.wantFound(c.searchScope(c.spec, scope), 0, 2)
+
+	older.AgentID = "agent-b"
+	c.write(c.spec, older)
+	c.wantFound(c.searchScope(c.spec, scope), 2)
+}
+
+func (c *vectorCase) arcTowardsX(total int) []storage.VectorRecord {
 	records := make([]storage.VectorRecord, total)
 	for i := range records {
-		records[i] = c.record(i, pointingY, nil)
+		angle := math.Pi * float64(total-1-i) / float64(total)
+		records[i] = c.record(i, []float32{float32(math.Cos(angle)), float32(math.Sin(angle)), 0}, nil)
 	}
-	records[total-1].Embedding = pointingX
-	c.write(c.spec, records...)
-	if hits := c.search(c.spec, nil); len(hits) == 0 || hits[0].MemoryID != c.id(total-1) {
-		c.Fatalf("the last of %d memories was not found first: %+v", total, hits)
+	return records
+}
+
+func (c *vectorCase) wantFirst(hits []models.ScoredHit, number int) {
+	c.Helper()
+	if len(hits) == 0 || hits[0].MemoryID != c.id(number) {
+		c.Fatalf("got %+v want memory %d first", hits, number)
 	}
 }

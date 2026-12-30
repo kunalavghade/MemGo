@@ -3,6 +3,7 @@
 package milvus
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestIntegrationMilvus(t *testing.T) {
 	if baseURL == "" {
 		t.Skip("MILVUS_URL not set")
 	}
-	storagetest.RunVectorStore(t, func(t *testing.T) storage.VectorStore {
+	open := func(t *testing.T) storage.VectorStore {
 		store, err := New(Config{
 			BaseURL: baseURL,
 			Token:   os.Getenv("MILVUS_TOKEN"),
@@ -24,5 +25,23 @@ func TestIntegrationMilvus(t *testing.T) {
 			t.Fatalf("new milvus store: %v", err)
 		}
 		return store
+	}
+	storagetest.RunVectorStore(t, storagetest.VectorDriver{
+		Open: open,
+		WriteOlderVector: func(ctx context.Context, store storage.VectorStore, spec storage.IndexSpec, record storage.VectorRecord) error {
+			if err := store.EnsureIndex(ctx, spec); err != nil {
+				return err
+			}
+			return store.(*Store).doJSON(ctx, "/v2/vectordb/entities/upsert", map[string]any{
+				"collectionName": collectionName(spec),
+				"data": []map[string]any{{
+					"id":          record.MemoryID,
+					"vector":      record.Embedding,
+					"tenant_id":   record.TenantID,
+					"memory_type": record.MemoryType,
+					"version":     record.Version,
+				}},
+			}, nil)
+		},
 	})
 }

@@ -167,14 +167,14 @@ func TestStoreSurfacesMilvusErrorCode(t *testing.T) {
 
 func TestFilterKeysCannotEscapeTheTenantCondition(t *testing.T) {
 	spec := storage.IndexSpec{TenantID: "t-1"}
-	expr, err := buildFilterExpr(spec, map[string]any{`x"] == 1 || tenant_id != "`: "y"})
+	expr, err := buildFilterExpr(spec, models.SearchScope{Metadata: map[string]any{`x"] == 1 || tenant_id != "`: "y"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := `tenant_id == "t-1" && $meta["x\"] == 1 || tenant_id != \""] == "y"`; expr != want {
 		t.Fatalf("got %s want %s", expr, want)
 	}
-	if _, err := buildFilterExpr(spec, map[string]any{"x": []any{"y"}}); !errors.Is(err, models.ErrInvalidInput) {
+	if _, err := buildFilterExpr(spec, models.SearchScope{Metadata: map[string]any{"x": []any{"y"}}}); !errors.Is(err, models.ErrInvalidInput) {
 		t.Fatalf("got %v want ErrInvalidInput", err)
 	}
 }

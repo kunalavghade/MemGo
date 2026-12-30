@@ -24,6 +24,7 @@ const (
 	defaultBatchMax  = 512
 	defaultTimeout   = 10 * time.Second
 	maxResponseBytes = 4 << 20
+	ownPayloadFields = 6
 )
 
 type Config struct {
@@ -167,9 +168,12 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 
 		points := make([]map[string]any, len(chunk))
 		for i, rec := range chunk {
-			payload := make(map[string]any, len(rec.Metadata)+3)
+			payload := make(map[string]any, len(rec.Metadata)+ownPayloadFields)
 			for k, v := range rec.Metadata {
 				payload[k] = v
+			}
+			for _, field := range rec.ScopeFields() {
+				payload[field.Name] = field.Value
 			}
 			payload["tenant_id"] = rec.TenantID
 			payload["memory_type"] = string(rec.MemoryType)
@@ -236,7 +240,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 	if query.EfSearch > 0 {
 		body["params"] = map[string]any{"hnsw_ef": query.EfSearch}
 	}
-	if filter := buildFilter(spec, query.Scope.Metadata); filter != nil {
+	if filter := buildFilter(spec, query.Scope); filter != nil {
 		body["filter"] = filter
 	}
 
@@ -359,12 +363,24 @@ func fieldCondition(key string, value any) map[string]any {
 	return map[string]any{"key": key, "match": map[string]any{"value": value}}
 }
 
-func buildFilter(spec storage.IndexSpec, filter map[string]any) map[string]any {
-	must := make([]map[string]any, 0, len(filter)+1)
+func scopeCondition(field storage.Field) map[string]any {
+	condition := fieldCondition(field.Name, field.Value)
+	if !field.MissingInOlderVector {
+		return condition
+	}
+	missing := map[string]any{"is_empty": map[string]any{"key": field.Name}}
+	return map[string]any{"should": []map[string]any{condition, missing}}
+}
+
+func buildFilter(spec storage.IndexSpec, scope models.SearchScope) map[string]any {
+	must := make([]map[string]any, 0, len(scope.Metadata)+ownPayloadFields)
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
 		must = append(must, fieldCondition("tenant_id", spec.TenantID))
 	}
-	for k, v := range filter {
+	for _, field := range storage.ScopeFilters(scope) {
+		must = append(must, scopeCondition(field))
+	}
+	for k, v := range scope.Metadata {
 		must = append(must, fieldCondition(k, v))
 	}
 	if len(must) == 0 {

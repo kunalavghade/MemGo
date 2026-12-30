@@ -119,3 +119,32 @@ func TestDeleteUsesTheEmbeddingSizeWhenNoneIsConfigured(t *testing.T) {
 		})
 	}
 }
+
+type recordingVectors struct {
+	*memory.Store
+	written *storage.VectorRecord
+}
+
+func (v recordingVectors) UpsertBatch(_ context.Context, _ storage.IndexSpec, records []storage.VectorRecord) error {
+	*v.written = records[0]
+	return nil
+}
+
+func TestProjectorStoresTheOwnerWithTheVector(t *testing.T) {
+	store := memory.NewStore()
+	owned := models.Memory{ID: "m-1", TenantID: "t-1", AgentID: "agent-a", Namespace: "work", SessionID: "s-1", Content: "tea"}
+	if _, err := store.Create(t.Context(), owned); err != nil {
+		t.Fatal(err)
+	}
+	var written storage.VectorRecord
+	projector := worker.NewProjector(worker.ProjectorDeps{
+		Metadata: store, Embedder: &stubEmbedder{}, Vector: recordingVectors{Store: store, written: &written},
+	})
+	task := models.Task{ID: "x", Payload: map[string]any{"tenant_id": "t-1", "memory_id": "m-1", "event_id": int64(1)}}
+	if err := projector.HandleTask(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if written.AgentID != "agent-a" || written.Namespace != "work" || written.SessionID != "s-1" {
+		t.Fatalf("owner was not stored with the vector: %+v", written)
+	}
+}

@@ -258,7 +258,7 @@ func TestProjectorBackfillTenant(t *testing.T) {
 	}
 
 	profile := storage.Profile{Name: "target-chroma", Isolation: storage.IsolationCollectionPerTenant}
-	processed, err := projector.BackfillTenant(ctx, store, "t-bf", profile, 2)
+	processed, err := projector.BackfillTenant(ctx, store, worker.BackfillRequest{TenantID: "t-bf", Profile: profile, BatchSize: 2})
 	if err != nil {
 		t.Fatalf("backfill failed: %v", err)
 	}
@@ -268,5 +268,15 @@ func TestProjectorBackfillTenant(t *testing.T) {
 	cp, _ := store.GetCheckpoint(ctx, "target-chroma", "t-bf")
 	if cp != 3 {
 		t.Fatalf("got checkpoint %d want 3", cp)
+	}
+
+	for name, tc := range map[string]struct {
+		fromStart bool
+		want      int
+	}{"resumes": {want: 0}, "starts over": {fromStart: true, want: 3}} {
+		req := worker.BackfillRequest{TenantID: "t-bf", Profile: profile, BatchSize: 2, FromStart: tc.fromStart}
+		if again, err := projector.BackfillTenant(ctx, store, req); err != nil || again != tc.want {
+			t.Fatalf("%s: got %d err=%v want %d", name, again, err, tc.want)
+		}
 	}
 }

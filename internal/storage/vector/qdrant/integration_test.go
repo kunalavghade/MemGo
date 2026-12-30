@@ -3,6 +3,8 @@
 package qdrant
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"testing"
 
@@ -15,7 +17,7 @@ func TestIntegrationQdrant(t *testing.T) {
 	if baseURL == "" {
 		t.Skip("QDRANT_URL not set")
 	}
-	storagetest.RunVectorStore(t, func(t *testing.T) storage.VectorStore {
+	open := func(t *testing.T) storage.VectorStore {
 		store, err := New(Config{
 			BaseURL:      baseURL,
 			APIKey:       os.Getenv("QDRANT_API_KEY"),
@@ -25,5 +27,20 @@ func TestIntegrationQdrant(t *testing.T) {
 			t.Fatalf("new qdrant store: %v", err)
 		}
 		return store
+	}
+	storagetest.RunVectorStore(t, storagetest.VectorDriver{
+		Open: open,
+		WriteOlderVector: func(ctx context.Context, store storage.VectorStore, spec storage.IndexSpec, record storage.VectorRecord) error {
+			if err := store.EnsureIndex(ctx, spec); err != nil {
+				return err
+			}
+			return store.(*Store).doJSON(ctx, http.MethodPut, "/collections/"+collectionName(spec)+"/points?wait=true", map[string]any{
+				"points": []map[string]any{{
+					"id":      record.MemoryID,
+					"vector":  record.Embedding,
+					"payload": map[string]any{"tenant_id": record.TenantID, "memory_type": record.MemoryType, "version": record.Version},
+				}},
+			}, nil)
+		},
 	})
 }
