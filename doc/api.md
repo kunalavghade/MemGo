@@ -15,9 +15,10 @@ All memory endpoints scope data by tenant via `X-Tenant-ID` header (or `tenant_i
 | `POST` | `/v1/memories/{id}/links` | Add a knowledge-graph edge from a memory (`201 Created`) |
 | `PATCH` | `/v1/memories/{id}` | Optimistic update requiring `expected_version` (`200 OK` / `409 Conflict`) |
 | `DELETE` | `/v1/memories/{id}` | Append `MemoryDeleted`, delete row, enqueue delete projection (`200 OK`) |
+| `POST` | `/v1/memories/{id}/feedback` | Record whether a memory was helpful, which moves its ranking (`200 OK`) |
 | `DELETE` | `/v1/tenants/{tenant_id}` | GDPR wipe of all memories, events, links, and checkpoints for a tenant (`200 OK`) |
 | `POST` | `/v1/memories/extract` | Enqueue async LLM extraction task (`202 Accepted`) |
-| `POST` | `/v1/memories/search` | Concurrent scatter-gather search with RRF fusion (`200 OK`) |
+| `POST` | `/v1/memories/search` | Hybrid vector, keyword, session and graph search (`200 OK`) |
 
 ### Create
 
@@ -26,6 +27,8 @@ curl -sS -X POST http://localhost:8080/v1/memories \
   -H 'Content-Type: application/json' \
   -d '{"tenant_id":"00000000-0000-4000-8000-000000000001","memory_type":"preference","content":"Prefers Go concurrency"}'
 ```
+
+Optional fields: `session_id` (the conversation it came from), `agent_id`, `namespace`, `metadata`, `importance`, `confidence` and `expires_at` (RFC 3339). Send `session_id` and create turns in order when you can: neighbouring turns improve each other's recall. Expired memories are never returned by search.
 
 ### Update
 
@@ -44,6 +47,19 @@ Supports `consistency: "eventual" | "session" | "strong"` with optional `min_eve
 curl -sS -X POST http://localhost:8080/v1/memories/search \
   -H 'Content-Type: application/json' \
   -d '{"tenant_id":"00000000-0000-4000-8000-000000000001","query":"channels","limit":5,"consistency":"session","min_event_id":1}'
+```
+
+`memory_type`, `agent_id`, `namespace`, `session_id` and `filter` (exact metadata match) limit results to matching memories.
+
+If the embedding model is slower than `MEMGO_QUERY_EMBED_TIMEOUT`, search answers from keywords and lists `embedder` in `degraded_stores`. The embedding keeps loading in the background, so a cold model recovers.
+
+### Feedback
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/memories/<memory-id>/feedback \
+  -H 'X-Tenant-ID: 00000000-0000-4000-8000-000000000001' \
+  -H 'Content-Type: application/json' \
+  -d '{"helpful":true}'
 ```
 
 ### Async Extraction
@@ -124,9 +140,14 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_DEFAULT_PROFILE` | `local-default` | Default storage profile name |
 | `MEMGO_REQUEST_TIMEOUT` | `10s` | Per-request timeout |
 | `MEMGO_STORE_TIMEOUT` | `250ms` | Per-store scatter-gather and checkpoint wait timeout |
+| `MEMGO_QUERY_EMBED_TIMEOUT` | `2s` | How long search waits for the query embedding before using keywords only (at most `MEMGO_REQUEST_TIMEOUT`) |
+| `MEMGO_CONTEXT_TURNS` | `2` | Earlier turns of a session blended into each embedding (`0`–`10`, `0` disables) |
+| `MEMGO_VECTOR_INDEX_MIN_ROWS` | `50000` | Build the `pgvector` HNSW index once this many embeddings exist (needs `MEMGO_EMBEDDING_DIMENSIONS`) |
 | `MEMGO_SHUTDOWN_TIMEOUT` | `15s` | Graceful HTTP shutdown timeout |
 | `MEMGO_POLL_TIMEOUT` | `30s` | Worker long-poll timeout |
 | `MEMGO_TASK_LEASE` | `1m` | How long a task may go without renewal before another worker takes it over (minimum `5s`) |
+| `MEMGO_TASK_RECHECK_INTERVAL` | `500ms` | How often a worker looks for tasks created by other processes |
+| `MEMGO_TASK_RETENTION` | `168h` | How long completed tasks are kept (`0` keeps them forever) |
 | `MEMGO_REFLECTION_INTERVAL` | `5m` | Periodic TTL sweep interval (negative rejected) |
 | `MEMGO_WORKER_CONCURRENCY` | `8` | Max concurrent tasks per worker |
 | `MEMGO_MAX_BATCH_SIZE` | `256` | Default batch size |

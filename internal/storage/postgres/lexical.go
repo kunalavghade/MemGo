@@ -10,6 +10,11 @@ import (
 	"github.com/kunalavghade/MemGo/internal/storage"
 )
 
+const (
+	bm25Saturation   = 1.2
+	bm25LengthWeight = 0.3
+)
+
 type LexicalStore struct {
 	pool *pgxpool.Pool
 }
@@ -37,81 +42,61 @@ func (l *LexicalStore) DeleteBatch(_ context.Context, _ string, _ []string) erro
 	return nil
 }
 
-func (l *LexicalStore) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
-	if text == "" {
+func (l *LexicalStore) Search(ctx context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
+	if query.Text == "" {
 		return []models.ScoredHit{}, nil
 	}
+	limit := query.Limit
 	if limit <= 0 {
 		limit = 10
 	}
-	filterJSON, err := marshalMap(filter)
-	if err != nil {
-		return nil, fmt.Errorf("encoding lexical filter: %w", err)
-	}
-
-	hits, err := l.queryHits(ctx, `
-		SELECT id::text, ts_rank_cd(to_tsvector('english', content), websearch_to_tsquery('english', $2)) AS score
-		FROM memories
-		WHERE tenant_id = $1
-		  AND to_tsvector('english', content) @@ websearch_to_tsquery('english', $2)
-		  AND ($3::jsonb = '{}'::jsonb OR metadata @> $3::jsonb)
-		ORDER BY score DESC
-		LIMIT $4
-	`, tenantID, text, filterJSON, limit, 1.0)
-	if err != nil {
-		return nil, fmt.Errorf("searching postgres tsvector: %w", err)
-	}
-	if len(hits) >= limit {
-		return hits, nil
-	}
-
-	seen := make(map[string]struct{}, len(hits))
-	for _, hit := range hits {
-		seen[hit.MemoryID] = struct{}{}
-	}
-	orHits, err := l.queryHits(ctx, `
-		WITH q AS (
-			SELECT NULLIF(replace(plainto_tsquery('english', $2)::text, ' & ', ' | '), '')::tsquery AS tsq
-		)
-		SELECT m.id::text, ts_rank_cd(to_tsvector('english', m.content), q.tsq) AS score
-		FROM memories m, q
-		WHERE m.tenant_id = $1
-		  AND q.tsq IS NOT NULL
-		  AND to_tsvector('english', m.content) @@ q.tsq
-		  AND ($3::jsonb = '{}'::jsonb OR m.metadata @> $3::jsonb)
-		ORDER BY score DESC
-		LIMIT $4
-	`, tenantID, text, filterJSON, limit, 0.5)
-	if err != nil {
-		return nil, fmt.Errorf("searching postgres tsvector fallback: %w", err)
-	}
-	for _, hit := range orHits {
-		if _, exists := seen[hit.MemoryID]; exists {
-			continue
-		}
-		hits = append(hits, hit)
-		if len(hits) >= limit {
-			break
-		}
-	}
-	return hits, nil
-}
-
-func (l *LexicalStore) queryHits(ctx context.Context, sql string, tenantID string, text string, filterJSON []byte, limit int, weight float64) ([]models.ScoredHit, error) {
-	rows, err := l.pool.Query(ctx, sql, tenantID, text, filterJSON, limit)
+	scopeSQL, args, err := scopeFilter("m", query.Scope, []any{tenantID, query.Text, limit, bm25Saturation, bm25LengthWeight})
 	if err != nil {
 		return nil, err
 	}
+
+	rows, err := l.pool.Query(ctx, `
+		WITH terms AS (
+			SELECT ord, quote_literal(lexeme)::tsquery AS term
+			FROM unnest(to_tsvector('english', $2)) WITH ORDINALITY AS t(lexeme, positions, weights, ord)
+		),
+		matches AS MATERIALIZED (
+			SELECT m.id, t.ord, length(m.content_tsv)::float8 AS len
+			FROM terms AS t
+			JOIN memories AS m ON m.tenant_id = $1 AND m.content_tsv @@ t.term`+scopeSQL+`
+		),
+		corpus AS (
+			SELECT COUNT(*)::float8 AS total FROM memories WHERE tenant_id = $1
+		),
+		term_weights AS (
+			SELECT ord, ln(1 + (GREATEST(corpus.total - COUNT(*), 0) + 0.5) / (COUNT(*) + 0.5)) AS idf
+			FROM matches, corpus
+			GROUP BY ord, corpus.total
+		),
+		lengths AS (
+			SELECT AVG(len) AS average FROM matches
+		)
+		SELECT matches.id::text,
+		       SUM(idf * ($4::float8 + 1) / (1 + $4::float8 * (1 - $5::float8 + $5::float8 * len / average))) AS score
+		FROM matches
+		JOIN term_weights USING (ord)
+		CROSS JOIN lengths
+		GROUP BY matches.id
+		ORDER BY score DESC, matches.id
+		LIMIT $3
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("searching postgres tsvector: %w", err)
+	}
 	defer rows.Close()
 
+	source := "lexical:" + l.Name()
 	hits := make([]models.ScoredHit, 0, limit)
 	for rows.Next() {
-		var hit models.ScoredHit
+		hit := models.ScoredHit{Source: source}
 		if err := rows.Scan(&hit.MemoryID, &hit.Score); err != nil {
 			return nil, fmt.Errorf("scanning lexical hit: %w", err)
 		}
-		hit.Score *= weight
-		hit.Source = "lexical:" + l.Name()
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {

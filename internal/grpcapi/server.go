@@ -44,6 +44,7 @@ type Memory struct {
 	Version    int64          `json:"version"`
 	EventID    int64          `json:"event_id"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	SessionID  string         `json:"session_id,omitempty"`
 }
 
 type CreateMemoryRequest struct {
@@ -53,6 +54,7 @@ type CreateMemoryRequest struct {
 	Importance float64        `json:"importance"`
 	Confidence float64        `json:"confidence"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	SessionID  string         `json:"session_id,omitempty"`
 }
 
 type GetMemoryRequest struct {
@@ -76,6 +78,7 @@ type SearchMemoriesRequest struct {
 	Consistency string         `json:"consistency,omitempty"`
 	MemoryType  string         `json:"memory_type,omitempty"`
 	Filter      map[string]any `json:"filter,omitempty"`
+	SessionID   string         `json:"session_id,omitempty"`
 }
 
 type ScoredMemory struct {

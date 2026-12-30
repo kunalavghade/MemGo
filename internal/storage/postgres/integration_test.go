@@ -198,7 +198,7 @@ func TestIntegrationVectorLexicalAndGraph(t *testing.T) {
 		t.Fatalf("unexpected vector hits: hits=%+v err=%v", hits, err)
 	}
 
-	lexHits, err := store.Lexical().Search(ctx, tenantID, "goroutines", nil, 5)
+	lexHits, err := store.Lexical().Search(ctx, tenantID, storage.LexicalQuery{Text: "goroutines", Limit: 5})
 	if err != nil || len(lexHits) != 1 || lexHits[0].MemoryID != m1 {
 		t.Fatalf("unexpected lexical hits: hits=%+v err=%v", lexHits, err)
 	}
@@ -458,5 +458,177 @@ func TestIntegrationReclaimsAbandonedTasks(t *testing.T) {
 	reclaim(time.Minute)
 	if got := statusOf(held.ID); got != "FAILED" {
 		t.Fatalf("got status %s want FAILED once out of retries", got)
+	}
+}
+
+func createMemory(t *testing.T, store *Store, m models.Memory) string {
+	t.Helper()
+	m.ID, m.Version, m.UpdatedAt = testUUID(), 1, time.Now().UTC()
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = m.UpdatedAt
+	}
+	if m.MemoryType == "" {
+		m.MemoryType = models.MemoryTypeSemantic
+	}
+	if _, err := store.Create(context.Background(), m); err != nil {
+		t.Fatalf("create memory: %v", err)
+	}
+	return m.ID
+}
+
+func TestIntegrationLexicalRanksRareWordsAboveCommonOnes(t *testing.T) {
+	store, tenantID := openTenant(t)
+	for range 8 {
+		createMemory(t, store, models.Memory{TenantID: tenantID, Content: "Caroline said hello again today"})
+	}
+	rare := createMemory(t, store, models.Memory{TenantID: tenantID, Content: "the kayak trip was great"})
+
+	hits, err := store.Lexical().Search(context.Background(), tenantID, storage.LexicalQuery{Text: "Did Caroline's friend go on a kayak?", Limit: 3})
+	if err != nil || len(hits) != 3 || hits[0].MemoryID != rare {
+		t.Fatalf("got hits=%+v err=%v want %s first", hits, err, rare)
+	}
+	none, err := store.Lexical().Search(context.Background(), tenantID, storage.LexicalQuery{Text: "the of and", Limit: 3})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("stopword query got hits=%+v err=%v", none, err)
+	}
+}
+
+func TestIntegrationSearchScope(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Minute)
+	agentID := testUUID()
+	wanted := models.Memory{TenantID: tenantID, Content: "tea", MemoryType: models.MemoryTypeProfile, AgentID: agentID, Namespace: "n", SessionID: "s", Metadata: map[string]any{"env": "dev"}}
+	expired, otherSession := wanted, wanted
+	expired.ExpiresAt = &past
+	otherSession.SessionID = "s-2"
+	wantedID := createMemory(t, store, wanted)
+	ids := []string{wantedID, createMemory(t, store, expired), createMemory(t, store, otherSession)}
+
+	spec := storage.IndexSpec{TenantID: tenantID, ModelID: "scope-model", Dimensions: 2, Metric: storage.MetricCosine}
+	records := make([]storage.VectorRecord, len(ids))
+	for i, id := range ids {
+		records[i] = storage.VectorRecord{MemoryID: id, Version: 1, Embedding: []float32{1, 0}}
+	}
+	if err := store.Vector().UpsertBatch(ctx, spec, records); err != nil {
+		t.Fatal(err)
+	}
+
+	scope := models.SearchScope{MemoryType: models.MemoryTypeProfile, AgentID: agentID, Namespace: "n", SessionID: "s", Metadata: map[string]any{"env": "dev"}}
+	vectorHits, err := store.Vector().Search(ctx, spec, storage.VectorQuery{Embedding: []float32{1, 0}, Limit: 5, Scope: scope})
+	if err != nil || len(vectorHits) != 1 || vectorHits[0].MemoryID != wantedID {
+		t.Fatalf("vector hits=%+v err=%v", vectorHits, err)
+	}
+	lexicalHits, err := store.Lexical().Search(ctx, tenantID, storage.LexicalQuery{Text: "tea", Limit: 5, Scope: scope})
+	if err != nil || len(lexicalHits) != 1 || lexicalHits[0].MemoryID != wantedID {
+		t.Fatalf("lexical hits=%+v err=%v", lexicalHits, err)
+	}
+}
+
+func TestIntegrationSessionOrder(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Microsecond)
+	var ids []string
+	for i := range 4 {
+		ids = append(ids, createMemory(t, store, models.Memory{TenantID: tenantID, Content: "turn", SessionID: "s", CreatedAt: start.Add(time.Duration(i) * time.Second)}))
+	}
+	createMemory(t, store, models.Memory{TenantID: tenantID, Content: "turn", SessionID: "other", CreatedAt: start.Add(time.Second)})
+
+	edges, err := store.SessionNeighbors(ctx, tenantID, []string{ids[0], ids[2]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]bool)
+	for _, edge := range edges {
+		got[edge.MemoryID+">"+edge.RelatedMemoryID] = true
+	}
+	if len(got) != 3 || !got[ids[0]+">"+ids[1]] || !got[ids[2]+">"+ids[1]] || !got[ids[2]+">"+ids[3]] {
+		t.Fatalf("unexpected neighbors %v", got)
+	}
+
+	last, err := store.GetByID(ctx, tenantID, ids[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := store.PreviousInSession(ctx, last, 2)
+	if err != nil || len(previous) != 2 || previous[0].ID != ids[1] || previous[1].ID != ids[2] {
+		t.Fatalf("got previous=%+v err=%v", previous, err)
+	}
+}
+
+func TestIntegrationCheckpointStopsBeforeUnindexedEvents(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	applied, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{newChange(tenantID, testUUID(), models.EventMemoryCreated, 1, "slow to index")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := applied[0]
+	if err := store.AdvanceCheckpoint(ctx, "p", tenantID, pending.Event.EventID+10, "active"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetCheckpoint(ctx, "p", tenantID); err != nil || got != pending.Event.EventID-1 {
+		t.Fatalf("got checkpoint %d err=%v want %d", got, err, pending.Event.EventID-1)
+	}
+	if err := store.Complete(ctx, pending.IndexTaskID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetCheckpoint(ctx, "p", tenantID); err != nil || got != pending.Event.EventID+10 {
+		t.Fatalf("got checkpoint %d err=%v after indexing", got, err)
+	}
+}
+
+func TestIntegrationPurgeAccessAndFeedback(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	id := createMemory(t, store, models.Memory{TenantID: tenantID, Content: "tea"})
+	if err := store.RecordAccess(ctx, tenantID, map[string]int64{id: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordFeedback(ctx, tenantID, id, 1, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetByID(ctx, tenantID, id)
+	if err != nil || got.AccessCount != 3 || got.LastAccessedAt == nil || got.FeedbackScore != 0.5 {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	if _, err := store.RecordFeedback(ctx, tenantID, testUUID(), 1, 0.5); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("got %v want ErrNotFound", err)
+	}
+
+	queue := "purge_" + testUUID()
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.Background(), `DELETE FROM task_queues WHERE queue_name = $1`, queue)
+	})
+	old := time.Now().Add(-48 * time.Hour)
+	for _, task := range []models.Task{
+		{Status: models.TaskStatusCompleted, CreatedAt: old},
+		{Status: models.TaskStatusFailed, CreatedAt: old},
+		{Status: models.TaskStatusCompleted, CreatedAt: time.Now()},
+	} {
+		task.ID, task.QueueName, task.AvailableAt = testUUID(), queue, task.CreatedAt
+		if err := store.Enqueue(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.PurgeCompleted(ctx, 24*time.Hour, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if left := countRows(t, store, `SELECT COUNT(*) FROM task_queues WHERE queue_name = $1`, queue); left != 2 {
+		t.Fatalf("got %d tasks left want the failed and the recent one", left)
+	}
+}
+
+func TestIntegrationMigrateIsSafeAcrossProcesses(t *testing.T) {
+	store, _ := openTenant(t)
+	outcomes := make(chan error, 4)
+	for range cap(outcomes) {
+		go func() { outcomes <- store.Migrate(context.Background()) }()
+	}
+	for range cap(outcomes) {
+		if err := <-outcomes; err != nil {
+			t.Fatal(err)
+		}
 	}
 }

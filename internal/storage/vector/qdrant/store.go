@@ -231,7 +231,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 	if query.EfSearch > 0 {
 		body["params"] = map[string]any{"hnsw_ef": query.EfSearch}
 	}
-	if filter := buildFilter(spec, query.Filter); filter != nil {
+	if filter := buildFilter(spec, query.Scope.Metadata); filter != nil {
 		body["filter"] = filter
 	}
 

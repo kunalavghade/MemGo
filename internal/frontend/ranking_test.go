@@ -88,7 +88,7 @@ func TestApplyRankingSignalsPreservesRelevanceOrder(t *testing.T) {
 				Confidence: 1.0,
 				UpdatedAt:  now,
 			},
-			Score: 1.0 / (60.0 + 10.0),
+			Score: 0.5,
 		},
 		{
 			Memory: models.Memory{
@@ -97,7 +97,7 @@ func TestApplyRankingSignalsPreservesRelevanceOrder(t *testing.T) {
 				Confidence: 0.8,
 				UpdatedAt:  now.Add(-30 * 24 * time.Hour),
 			},
-			Score: 1.0 / (60.0 + 1.0),
+			Score: 0.7,
 		},
 	}
 	got := ApplyRankingSignals(items, now, DefaultRankingWeights())
@@ -106,37 +106,48 @@ func TestApplyRankingSignalsPreservesRelevanceOrder(t *testing.T) {
 	}
 }
 
-func TestBoostQueryCoveragePromotesDirectEntityMatch(t *testing.T) {
-	items := []models.RankedMemory{
-		{
-			Memory: models.Memory{ID: "neighbor", Content: "Caroline went to the park on Sunday."},
-			Score:  0.0164,
-		},
-		{
-			Memory: models.Memory{ID: "gold", Content: "Caroline went to the LGBTQ support group on 7 May 2023."},
-			Score:  0.0156,
-		},
-	}
-	got := BoostQueryCoverage("When did Caroline go to the LGBTQ support group?", items)
-	if got[0].Memory.ID != "gold" {
-		t.Fatalf("got top item %q want gold (scores: %v vs %v)", got[0].Memory.ID, got[0].Score, got[1].Score)
+func TestFuseHitsPrefersAgreementBetweenSources(t *testing.T) {
+	vectorHits := []models.ScoredHit{{MemoryID: "a", Score: 0.80}, {MemoryID: "both", Score: 0.78}, {MemoryID: "c", Score: 0.60}}
+	lexicalHits := []models.ScoredHit{{MemoryID: "d", Score: 9}, {MemoryID: "both", Score: 8}}
+	top := fuseHits(vectorHits, lexicalHits).top(1)
+	if top[0].MemoryID != "both" {
+		t.Fatalf("got %q want both", top[0].MemoryID)
 	}
 }
 
-func TestFuseRRFWeightedKeepsPrimaryRankAheadOfGraphExpansion(t *testing.T) {
-	vec := []models.ScoredHit{
-		{MemoryID: "gold", Score: 0.9, Source: "vector"},
-		{MemoryID: "neighbor", Score: 0.8, Source: "vector"},
+func TestFuseHitsHandlesSingleHit(t *testing.T) {
+	top := fuseHits([]models.ScoredHit{{MemoryID: "only", Score: -0.2}}, nil).top(5)
+	if len(top) != 1 || top[0].Score != vectorWeight {
+		t.Fatalf("unexpected fusion of a single hit: %+v", top)
 	}
-	lex := []models.ScoredHit{
-		{MemoryID: "gold", Score: 0.7, Source: "lexical"},
+}
+
+func TestBoostNeighborsLiftsTurnNextToStrongMatch(t *testing.T) {
+	fused := candidateSet{"question": {score: 0.9}, "unrelated": {score: 0.2}}
+	boostNeighbors(fused, fused.top(2), []models.Edge{{MemoryID: "question", RelatedMemoryID: "answer"}})
+	top := fused.top(2)
+	if top[0].MemoryID != "question" || top[1].MemoryID != "answer" {
+		t.Fatalf("unexpected order %+v", top)
 	}
-	graph := []models.ScoredHit{
-		{MemoryID: "neighbor", Score: 1.0, Source: "graph"},
-		{MemoryID: "hop2", Score: 0.5, Source: "graph"},
+}
+
+func TestApplyRankingSignalsUsesFeedback(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	items := []models.RankedMemory{
+		{Memory: models.Memory{ID: "disliked", UpdatedAt: now, FeedbackScore: -0.8}, Score: 0.50},
+		{Memory: models.Memory{ID: "liked", UpdatedAt: now, FeedbackScore: 0.8}, Score: 0.45},
 	}
-	fused := FuseRRFWeighted([][]models.ScoredHit{vec, lex, graph}, []float64{1.0, 1.0, 0.9}, 60, 3)
-	if len(fused) != 3 || fused[0].MemoryID != "gold" {
-		t.Fatalf("expected dual-source primary gold to stay #1 ahead of graph-boosted neighbor, got %+v", fused)
+	if got := ApplyRankingSignals(items, now, DefaultRankingWeights()); got[0].Memory.ID != "liked" {
+		t.Fatalf("got %q first want liked", got[0].Memory.ID)
+	}
+}
+
+func TestFrequencyScoreFadesWithoutAccess(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	longAgo := now.Add(-4 * defaultHalfLifeHours * time.Hour)
+	fresh := frequencyScore(models.Memory{AccessCount: 50, LastAccessedAt: &now}, now, defaultHalfLifeHours)
+	stale := frequencyScore(models.Memory{AccessCount: 50, LastAccessedAt: &longAgo}, now, defaultHalfLifeHours)
+	if stale >= fresh/10 {
+		t.Fatalf("got stale %v fresh %v, want decay over four half-lives", stale, fresh)
 	}
 }

@@ -185,3 +185,29 @@ func TestServiceReclaimsTaskFromDeadWorker(t *testing.T) {
 		t.Fatalf("got reclaimed %+v err=%v want one failed task", reclaimed, err)
 	}
 }
+
+func TestPollFindsTasksAddedByAnotherProcess(t *testing.T) {
+	store := memory.NewStore()
+	frontend := matching.NewService(store)
+	worker := matching.NewService(store, matching.WithRecheckInterval(5*time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	polled := make(chan models.Task, 1)
+	go func() {
+		task, _ := worker.Poll(ctx, models.QueueIndexing)
+		polled <- task
+	}()
+	for worker.WaiterCount(models.QueueIndexing) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := frontend.Enqueue(ctx, models.Task{ID: "remote", QueueName: models.QueueIndexing}); err != nil {
+		t.Fatal(err)
+	}
+	if task := <-polled; task.ID != "remote" {
+		t.Fatalf("got task %q want remote", task.ID)
+	}
+	if waiting := worker.WaiterCount(models.QueueIndexing); waiting != 0 {
+		t.Fatalf("got %d waiters left want 0", waiting)
+	}
+}

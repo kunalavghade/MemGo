@@ -39,17 +39,17 @@ func TestBuildHNSWIndexSQL(t *testing.T) {
 		{
 			name:   "cosine index",
 			spec:   storage.IndexSpec{ModelID: "bge-small-en-v1.5", Dimensions: 384, Metric: storage.MetricCosine},
-			wantOp: "vector_cosine_ops",
+			wantOp: "halfvec_cosine_ops",
 		},
 		{
 			name:   "dot product index",
 			spec:   storage.IndexSpec{ModelID: "text-embedding-3-small", Dimensions: 1536, Metric: storage.MetricDot},
-			wantOp: "vector_ip_ops",
+			wantOp: "halfvec_ip_ops",
 		},
 		{
 			name:   "l2 index",
 			spec:   storage.IndexSpec{ModelID: "nomic/embed:v1", Dimensions: 768, Metric: storage.MetricL2},
-			wantOp: "vector_l2_ops",
+			wantOp: "halfvec_l2_ops",
 		},
 		{
 			name:    "rejects injection in model id",
@@ -62,6 +62,11 @@ func TestBuildHNSWIndexSQL(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "rejects dimensions pgvector cannot index",
+			spec:    storage.IndexSpec{ModelID: "bge-small", Dimensions: 4001, Metric: storage.MetricCosine},
+			wantErr: true,
+		},
+		{
 			name:    "rejects unsupported metric",
 			spec:    storage.IndexSpec{ModelID: "bge-small", Dimensions: 384, Metric: "manhattan"},
 			wantErr: true,
@@ -70,7 +75,7 @@ func TestBuildHNSWIndexSQL(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			query, err := buildHNSWIndexSQL(tc.spec)
+			_, query, err := buildHNSWIndexSQL(tc.spec)
 			if tc.wantErr {
 				if !errors.Is(err, models.ErrInvalidInput) {
 					t.Fatalf("got error %v want ErrInvalidInput", err)
@@ -95,7 +100,7 @@ func TestDistanceOperatorCastsDimensions(t *testing.T) {
 	if op != "<=>" {
 		t.Fatalf("got op %q want <=>", op)
 	}
-	if !strings.Contains(score, "vector(384)") {
+	if !strings.Contains(score, "halfvec(384)") {
 		t.Fatalf("score expr %q missing dimension cast", score)
 	}
 }

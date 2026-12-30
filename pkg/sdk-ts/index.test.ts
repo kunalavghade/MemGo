@@ -36,6 +36,22 @@ test("sends tenant, auth, and body across endpoints", async () => {
   assert.equal(calls[0].headers["X-Tenant-ID"], "t-1");
 });
 
+test("sends session scope and feedback", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  const client = new MemGoClient({ baseUrl: "http://memgo.local:8080", tenantId: "t-1", fetchImpl: fakeFetch });
+
+  await client.search({ query: "tea", session_id: "s-1" });
+  await client.feedback("m-1", false);
+
+  assert.equal(calls[0].body.session_id, "s-1");
+  assert.equal(calls[1].url, "http://memgo.local:8080/v1/memories/m-1/feedback");
+  assert.deepEqual(calls[1].body, { helpful: false });
+});
+
 test("throws MemGoError on non-2xx response", async () => {
   const fakeFetch: typeof fetch = async () =>
     new Response(JSON.stringify({ error: "resource not found" }), {

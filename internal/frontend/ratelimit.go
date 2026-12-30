@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+const idleBucketTTL = time.Minute
+
 type bucket struct {
 	tokens     float64
 	lastRefill time.Time
@@ -17,6 +19,7 @@ type RateLimiter struct {
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
+	sweptAt time.Time
 }
 
 func NewRateLimiter(rps int) *RateLimiter {
@@ -42,6 +45,7 @@ func (rl *RateLimiter) Allow(key string) bool {
 	now := rl.now()
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	rl.dropIdleBucketsLocked(now)
 
 	b, ok := rl.buckets[key]
 	if !ok {
@@ -59,4 +63,16 @@ func (rl *RateLimiter) Allow(key string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+func (rl *RateLimiter) dropIdleBucketsLocked(now time.Time) {
+	if now.Sub(rl.sweptAt) < idleBucketTTL {
+		return
+	}
+	rl.sweptAt = now
+	for key, b := range rl.buckets {
+		if now.Sub(b.lastRefill) >= idleBucketTTL {
+			delete(rl.buckets, key)
+		}
+	}
 }

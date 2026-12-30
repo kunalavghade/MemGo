@@ -36,6 +36,12 @@ spec:
             - secretRef:
                 name: {{ .Values.secretRefName }}
           {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
           livenessProbe:
             httpGet:
               path: /healthz

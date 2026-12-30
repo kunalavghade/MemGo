@@ -79,30 +79,24 @@ func (g *GraphStore) Traverse(ctx context.Context, tenantID string, startIDs []s
 	}
 
 	rows, err := g.pool.Query(ctx, `
-		WITH RECURSIVE undirected AS (
-			SELECT memory_id AS src, related_memory_id AS dst
-			FROM memory_links
-			WHERE tenant_id = $1
+		WITH RECURSIVE walk AS (
+			SELECT seed AS related_memory_id, 0 AS depth
+			FROM unnest($2::uuid[]) AS seed
 			UNION
-			SELECT related_memory_id AS src, memory_id AS dst
-			FROM memory_links
-			WHERE tenant_id = $1
-		),
-		walk AS (
-			SELECT u.dst AS related_memory_id, 1 AS depth
-			FROM undirected u
-			WHERE u.src = ANY($2::uuid[])
-			UNION
-			SELECT u.dst AS related_memory_id, w.depth + 1
-			FROM undirected u
-			JOIN walk w ON u.src = w.related_memory_id
+			SELECT near.id, w.depth + 1
+			FROM walk AS w
+			CROSS JOIN LATERAL (
+				SELECT related_memory_id AS id FROM memory_links WHERE tenant_id = $1 AND memory_id = w.related_memory_id
+				UNION ALL
+				SELECT memory_id AS id FROM memory_links WHERE tenant_id = $1 AND related_memory_id = w.related_memory_id
+			) AS near
 			WHERE w.depth < $3
 		)
-		SELECT related_memory_id::text, MAX(1.0 / depth::float8) AS score
+		SELECT related_memory_id::text, 1.0 / MIN(depth)::float8 AS score
 		FROM walk
 		WHERE NOT (related_memory_id = ANY($2::uuid[]))
 		GROUP BY related_memory_id
-		ORDER BY score DESC
+		ORDER BY score DESC, related_memory_id
 		LIMIT $4
 	`, tenantID, startIDs, maxDepth, limit)
 	if err != nil {

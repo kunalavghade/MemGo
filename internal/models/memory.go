@@ -60,21 +60,45 @@ const (
 )
 
 type Memory struct {
-	ID          string         `json:"id"`
-	TenantID    string         `json:"tenant_id"`
-	AgentID     string         `json:"agent_id,omitempty"`
-	Namespace   string         `json:"namespace,omitempty"`
-	MemoryType  MemoryType     `json:"memory_type"`
-	Content     string         `json:"content"`
-	Importance  float64        `json:"importance"`
-	Confidence  float64        `json:"confidence"`
-	AccessCount int64          `json:"access_count,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
-	Version     int64          `json:"version"`
-	LastEventID int64          `json:"last_event_id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	ExpiresAt   *time.Time     `json:"expires_at,omitempty"`
+	ID             string         `json:"id"`
+	TenantID       string         `json:"tenant_id"`
+	AgentID        string         `json:"agent_id,omitempty"`
+	Namespace      string         `json:"namespace,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	MemoryType     MemoryType     `json:"memory_type"`
+	Content        string         `json:"content"`
+	Importance     float64        `json:"importance"`
+	Confidence     float64        `json:"confidence"`
+	AccessCount    int64          `json:"access_count,omitempty"`
+	LastAccessedAt *time.Time     `json:"last_accessed_at,omitempty"`
+	FeedbackScore  float64        `json:"feedback_score,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+	Version        int64          `json:"version"`
+	LastEventID    int64          `json:"last_event_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
+}
+
+func (m Memory) Snapshot() map[string]any {
+	snapshot := map[string]any{
+		"memory_type": m.MemoryType,
+		"content":     m.Content,
+		"importance":  m.Importance,
+		"confidence":  m.Confidence,
+	}
+	for key, value := range map[string]string{"agent_id": m.AgentID, "namespace": m.Namespace, "session_id": m.SessionID} {
+		if value != "" {
+			snapshot[key] = value
+		}
+	}
+	if len(m.Metadata) > 0 {
+		snapshot["metadata"] = m.Metadata
+	}
+	if m.ExpiresAt != nil {
+		snapshot["expires_at"] = m.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	return snapshot
 }
 
 type HistoryEvent struct {

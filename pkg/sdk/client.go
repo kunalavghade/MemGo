@@ -77,26 +77,32 @@ func (e *APIError) Unwrap() error {
 }
 
 type Memory struct {
-	ID          string         `json:"id"`
-	TenantID    string         `json:"tenant_id"`
-	AgentID     string         `json:"agent_id,omitempty"`
-	Namespace   string         `json:"namespace,omitempty"`
-	MemoryType  MemoryType     `json:"memory_type"`
-	Content     string         `json:"content"`
-	Importance  float64        `json:"importance"`
-	Confidence  float64        `json:"confidence"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
-	Version     int64          `json:"version"`
-	LastEventID int64          `json:"last_event_id"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	ExpiresAt   *time.Time     `json:"expires_at,omitempty"`
+	ID             string         `json:"id"`
+	TenantID       string         `json:"tenant_id"`
+	AgentID        string         `json:"agent_id,omitempty"`
+	Namespace      string         `json:"namespace,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	MemoryType     MemoryType     `json:"memory_type"`
+	Content        string         `json:"content"`
+	Importance     float64        `json:"importance"`
+	Confidence     float64        `json:"confidence"`
+	AccessCount    int64          `json:"access_count,omitempty"`
+	LastAccessedAt *time.Time     `json:"last_accessed_at,omitempty"`
+	FeedbackScore  float64        `json:"feedback_score,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+	Version        int64          `json:"version"`
+	LastEventID    int64          `json:"last_event_id"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
 }
 
 type CreateRequest struct {
 	TenantID   string         `json:"tenant_id,omitempty"`
 	AgentID    string         `json:"agent_id,omitempty"`
 	Namespace  string         `json:"namespace,omitempty"`
+	SessionID  string         `json:"session_id,omitempty"`
+	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
 	MemoryType MemoryType     `json:"memory_type,omitempty"`
 	Content    string         `json:"content"`
 	Importance float64        `json:"importance,omitempty"`
@@ -118,6 +124,7 @@ type UpdateRequest struct {
 	Importance      *float64       `json:"importance,omitempty"`
 	Confidence      *float64       `json:"confidence,omitempty"`
 	Metadata        map[string]any `json:"metadata,omitempty"`
+	ExpiresAt       *time.Time     `json:"expires_at,omitempty"`
 }
 
 type DeleteResponse struct {
@@ -131,6 +138,7 @@ type ExtractRequest struct {
 	TenantID  string `json:"tenant_id,omitempty"`
 	AgentID   string `json:"agent_id,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 	Text      string `json:"text"`
 }
 
@@ -161,8 +169,16 @@ type Edge struct {
 	RelationType    string `json:"relation_type"`
 }
 
+type FeedbackResponse struct {
+	MemoryID      string  `json:"memory_id"`
+	FeedbackScore float64 `json:"feedback_score"`
+}
+
 type SearchRequest struct {
 	TenantID    string          `json:"tenant_id,omitempty"`
+	AgentID     string          `json:"agent_id,omitempty"`
+	Namespace   string          `json:"namespace,omitempty"`
+	SessionID   string          `json:"session_id,omitempty"`
 	MemoryType  MemoryType      `json:"memory_type,omitempty"`
 	Query       string          `json:"query,omitempty"`
 	Embedding   []float32       `json:"embedding,omitempty"`
@@ -287,6 +303,15 @@ func (c *Client) Link(ctx context.Context, memoryID string, relatedMemoryID stri
 	}
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/memories/"+url.PathEscape(memoryID)+"/links", c.tenantID, payload, &resp); err != nil {
 		return Edge{}, err
+	}
+	return resp, nil
+}
+
+func (c *Client) Feedback(ctx context.Context, memoryID string, isHelpful bool) (FeedbackResponse, error) {
+	var resp FeedbackResponse
+	payload := map[string]bool{"helpful": isHelpful}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/memories/"+url.PathEscape(memoryID)+"/feedback", c.tenantID, payload, &resp); err != nil {
+		return FeedbackResponse{}, err
 	}
 	return resp, nil
 }

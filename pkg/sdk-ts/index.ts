@@ -20,10 +20,14 @@ export interface Memory {
   tenant_id: string;
   agent_id?: string;
   namespace?: string;
+  session_id?: string;
   memory_type: MemoryType;
   content: string;
   importance: number;
   confidence: number;
+  access_count?: number;
+  last_accessed_at?: string;
+  feedback_score?: number;
   metadata?: Record<string, unknown>;
   version: number;
   last_event_id: number;
@@ -36,11 +40,13 @@ export interface CreateRequest {
   tenant_id?: string;
   agent_id?: string;
   namespace?: string;
+  session_id?: string;
   memory_type?: MemoryType;
   content: string;
   importance?: number;
   confidence?: number;
   metadata?: Record<string, unknown>;
+  expires_at?: string;
 }
 
 export interface CreateResponse {
@@ -57,6 +63,7 @@ export interface UpdateRequest {
   importance?: number;
   confidence?: number;
   metadata?: Record<string, unknown>;
+  expires_at?: string;
 }
 
 export interface DeleteResponse {
@@ -66,8 +73,16 @@ export interface DeleteResponse {
   sync_matched: boolean;
 }
 
+export interface FeedbackResponse {
+  memory_id: string;
+  feedback_score: number;
+}
+
 export interface SearchRequest {
   tenant_id?: string;
+  agent_id?: string;
+  namespace?: string;
+  session_id?: string;
   memory_type?: MemoryType;
   query?: string;
   embedding?: number[];
@@ -114,6 +129,7 @@ export interface ExtractRequest {
   tenant_id?: string;
   agent_id?: string;
   namespace?: string;
+  session_id?: string;
   text: string;
 }
 
@@ -189,6 +205,19 @@ export class MemGoClient {
       "DELETE",
       `/v1/memories/${encodeURIComponent(memoryId)}`,
       tenantId,
+    );
+  }
+
+  feedback(
+    memoryId: string,
+    helpful: boolean,
+    tenantId = this.tenantId,
+  ): Promise<FeedbackResponse> {
+    return this.request(
+      "POST",
+      `/v1/memories/${encodeURIComponent(memoryId)}/feedback`,
+      tenantId,
+      { helpful },
     );
   }
 

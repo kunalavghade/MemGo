@@ -34,8 +34,8 @@ func (a lexicalAdapter) UpsertBatch(ctx context.Context, tenantID string, docs [
 func (a lexicalAdapter) DeleteBatch(ctx context.Context, tenantID string, ids []string) error {
 	return a.store.DeleteLexicalBatch(ctx, tenantID, ids)
 }
-func (a lexicalAdapter) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
-	return a.store.SearchLexical(ctx, tenantID, text, filter, limit)
+func (a lexicalAdapter) Search(ctx context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
+	return a.store.SearchLexical(ctx, tenantID, query)
 }
 func (a lexicalAdapter) Close() error { return nil }
 
@@ -146,6 +146,11 @@ func TestClientCRUDAndSearchAgainstServer(t *testing.T) {
 	}
 	if len(results.Items) != 1 || results.Items[0].Memory.ID != created.Memory.ID {
 		t.Fatalf("unexpected search results: %+v", results)
+	}
+
+	rated, err := client.Feedback(ctx, created.Memory.ID, true)
+	if err != nil || rated.FeedbackScore <= 0 {
+		t.Fatalf("got feedback %+v err=%v want a positive score", rated, err)
 	}
 
 	if _, err := client.Delete(ctx, created.Memory.ID); err != nil {

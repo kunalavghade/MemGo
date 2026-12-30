@@ -14,6 +14,10 @@ class MemGoError(Exception):
         super().__init__(f"memgo api status {status_code}{detail}: {message}")
 
 
+def _without_empty(**fields: str) -> Dict[str, str]:
+    return {name: value for name, value in fields.items() if value}
+
+
 class MemGoClient:
     def __init__(
         self,
@@ -38,6 +42,10 @@ class MemGoClient:
         importance: float = 0.0,
         confidence: float = 0.0,
         metadata: Optional[Dict[str, Any]] = None,
+        session_id: str = "",
+        agent_id: str = "",
+        namespace: str = "",
+        expires_at: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {
@@ -49,6 +57,14 @@ class MemGoClient:
         }
         if metadata is not None:
             payload["metadata"] = metadata
+        payload.update(
+            _without_empty(
+                session_id=session_id,
+                agent_id=agent_id,
+                namespace=namespace,
+                expires_at=expires_at,
+            )
+        )
         return self._request("POST", "/v1/memories", tid, payload)
 
     def get(self, memory_id: str, tenant_id: Optional[str] = None) -> Dict[str, Any]:
@@ -66,6 +82,7 @@ class MemGoClient:
         confidence: Optional[float] = None,
         metadata: Optional[Dict[str, Any]] = None,
         tenant_id: Optional[str] = None,
+        expires_at: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {"expected_version": expected_version}
@@ -79,6 +96,8 @@ class MemGoClient:
             payload["confidence"] = confidence
         if metadata is not None:
             payload["metadata"] = metadata
+        if expires_at:
+            payload["expires_at"] = expires_at
         path = f"/v1/memories/{urllib.parse.quote(memory_id, safe='')}"
         return self._request("PATCH", path, tid, payload)
 
@@ -86,6 +105,13 @@ class MemGoClient:
         tid = tenant_id or self.tenant_id
         path = f"/v1/memories/{urllib.parse.quote(memory_id, safe='')}"
         return self._request("DELETE", path, tid)
+
+    def feedback(
+        self, memory_id: str, helpful: bool, tenant_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        tid = tenant_id or self.tenant_id
+        path = f"/v1/memories/{urllib.parse.quote(memory_id, safe='')}/feedback"
+        return self._request("POST", path, tid, {"helpful": helpful})
 
     def history(self, memory_id: str, tenant_id: Optional[str] = None) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
@@ -113,9 +139,12 @@ class MemGoClient:
         tenant_id: Optional[str] = None,
         agent_id: str = "",
         namespace: str = "",
+        session_id: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {"tenant_id": tid, "text": text}
+        if session_id:
+            payload["session_id"] = session_id
         if agent_id:
             payload["agent_id"] = agent_id
         if namespace:
@@ -132,6 +161,9 @@ class MemGoClient:
         memory_type: str = "",
         filter_by: Optional[Dict[str, Any]] = None,
         tenant_id: Optional[str] = None,
+        session_id: str = "",
+        agent_id: str = "",
+        namespace: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {
@@ -149,6 +181,11 @@ class MemGoClient:
             payload["memory_type"] = memory_type
         if filter_by is not None:
             payload["filter"] = filter_by
+        payload.update(
+            _without_empty(
+                session_id=session_id, agent_id=agent_id, namespace=namespace
+            )
+        )
         return self._request("POST", "/v1/memories/search", tid, payload)
 
     def _request(

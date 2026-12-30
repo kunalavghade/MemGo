@@ -45,6 +45,28 @@ Each report includes an automated **Where We Need to Improve** diagnostic sectio
 
 Each conversation/question runs in its own isolated tenant UUID and wipes its data cleanly via `DELETE /v1/tenants/{id}` afterward (pass `--keep-data` to inspect in the UI at `http://localhost:8080/`).
 
+Turns are stored with their `session_id`; pass `--no-sessions` to `run_locomo.py` to measure without it.
+
+## Compare With mem0
+
+`compare_mem0.py` runs either system over the same LoCoMo turns and questions and prints Recall@K, MRR and latency as JSON. It needs a running Ollama with `nomic-embed-text`, and for mem0 a separate empty PostgreSQL database with `pgvector`.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install 'mem0ai==2.2.1' 'psycopg[binary,pool]' ollama 'spacy>=3.7'
+.venv/bin/python -m spacy download en_core_web_sm
+```
+
+```bash
+python3 benchmarks/compare_mem0.py --system memgo
+```
+
+```bash
+MEM0_DATABASE_URL=postgresql://user:password@localhost:5432/mem0 .venv/bin/python benchmarks/compare_mem0.py --system mem0 --mem0-prompts
+```
+
+mem0 runs with `infer=False`, so this compares retrieval only. `--mem0-prompts` gives it the same query and document prompts MemGo uses.
+
 ## Unit Tests
 
 ```bash

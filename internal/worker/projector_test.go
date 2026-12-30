@@ -42,8 +42,8 @@ func (a lexicalAdapter) UpsertBatch(ctx context.Context, tenantID string, docs [
 func (a lexicalAdapter) DeleteBatch(ctx context.Context, tenantID string, ids []string) error {
 	return a.store.DeleteLexicalBatch(ctx, tenantID, ids)
 }
-func (a lexicalAdapter) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
-	return a.store.SearchLexical(ctx, tenantID, text, filter, limit)
+func (a lexicalAdapter) Search(ctx context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
+	return a.store.SearchLexical(ctx, tenantID, query)
 }
 func (a lexicalAdapter) Close() error { return nil }
 

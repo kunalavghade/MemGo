@@ -51,6 +51,25 @@ class TestMemGoClient(unittest.TestCase):
         self.assertEqual(headers.get("X-tenant-id"), "t-1")
         self.assertEqual(timeout, 5.0)
 
+    def test_session_scope_expiry_and_feedback(self):
+        bodies = []
+
+        def fake_urlopen(req, timeout=0):
+            bodies.append((req.full_url, json.loads(req.data)))
+            return FakeResponse({})
+
+        client = MemGoClient("http://memgo.local:8080", tenant_id="t-1")
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            client.create("likes tea", session_id="s-1", expires_at="2030-01-01T00:00:00Z")
+            client.search(query="tea", session_id="s-1", agent_id="a-1")
+            client.feedback("m-1", helpful=False)
+
+        self.assertEqual(bodies[0][1]["session_id"], "s-1")
+        self.assertEqual(bodies[0][1]["expires_at"], "2030-01-01T00:00:00Z")
+        self.assertNotIn("namespace", bodies[0][1])
+        self.assertEqual((bodies[1][1]["session_id"], bodies[1][1]["agent_id"]), ("s-1", "a-1"))
+        self.assertEqual(bodies[2], ("http://memgo.local:8080/v1/memories/m-1/feedback", {"helpful": False}))
+
     def test_http_error_raises_memgo_error(self):
         err = urllib.error.HTTPError(
             url="http://memgo.local:8080/v1/memories/missing",

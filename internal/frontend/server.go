@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kunalavghade/MemGo/internal/history"
@@ -24,8 +23,9 @@ const (
 	headerTenantID  = "X-Tenant-ID"
 	headerRequestID = "X-Request-ID"
 	headerAPIKey    = "X-API-Key"
-	defaultLimit    = 10
-	maxSearchLimit  = 100
+
+	minBackgroundEmbed = 30 * time.Second
+	feedbackWeight     = 0.3
 )
 
 type CheckpointReader interface {
@@ -40,8 +40,8 @@ type VectorPool interface {
 	Vector(profileName string) storage.VectorStore
 }
 
-type AccessRecorder interface {
-	RecordAccess(ctx context.Context, tenantID string, memoryIDs []string) error
+type FeedbackRecorder interface {
+	RecordFeedback(ctx context.Context, tenantID string, memoryID string, signal float64, weight float64) (float64, error)
 }
 
 type TenantWiper interface {
@@ -65,22 +65,28 @@ type Dependencies struct {
 	TenantAPIKeys  string
 	RateLimitRPS   int
 	StoreTimeout   time.Duration
+	EmbedTimeout   time.Duration
 	RequestTimeout time.Duration
 	MaxBodyBytes   int64
 	Logger         *slog.Logger
 }
 
 type Server struct {
-	deps    Dependencies
-	metrics *Metrics
-	auth    *Authenticator
-	limiter *RateLimiter
-	mux     *http.ServeMux
+	deps     Dependencies
+	metrics  *Metrics
+	auth     *Authenticator
+	limiter  *RateLimiter
+	embedder *queryEmbedder
+	access   *accessTracker
+	mux      *http.ServeMux
 }
 
 func NewServer(deps Dependencies) *Server {
 	if deps.StoreTimeout <= 0 {
 		deps.StoreTimeout = 250 * time.Millisecond
+	}
+	if deps.EmbedTimeout <= 0 {
+		deps.EmbedTimeout = 2 * time.Second
 	}
 	if deps.RequestTimeout <= 0 {
 		deps.RequestTimeout = 10 * time.Second
@@ -103,8 +109,20 @@ func NewServer(deps Dependencies) *Server {
 		limiter: NewRateLimiter(deps.RateLimitRPS),
 		mux:     http.NewServeMux(),
 	}
+	if deps.Embedder != nil {
+		s.embedder = newQueryEmbedder(deps.Embedder, deps.EmbedTimeout, max(deps.RequestTimeout, minBackgroundEmbed))
+	}
+	if recorder, ok := deps.Metadata.(AccessRecorder); ok {
+		s.access = newAccessTracker(recorder, deps.Logger)
+	}
 	s.registerRoutes()
 	return s
+}
+
+func (s *Server) Close() {
+	if s.access != nil {
+		s.access.close()
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -120,6 +138,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/memories/{id}", s.handleGetMemory)
 	s.mux.HandleFunc("GET /v1/memories/{id}/history", s.handleGetMemoryHistory)
 	s.mux.HandleFunc("POST /v1/memories/{id}/links", s.handleAddMemoryLink)
+	s.mux.HandleFunc("POST /v1/memories/{id}/feedback", s.handleFeedback)
 	s.mux.HandleFunc("PATCH /v1/memories/{id}", s.handleUpdateMemory)
 	s.mux.HandleFunc("DELETE /v1/memories/{id}", s.handleDeleteMemory)
 	s.mux.HandleFunc("DELETE /v1/tenants/{tenant_id}", s.handleWipeTenant)
@@ -204,6 +223,8 @@ type createMemoryRequest struct {
 	TenantID   string            `json:"tenant_id"`
 	AgentID    string            `json:"agent_id,omitempty"`
 	Namespace  string            `json:"namespace,omitempty"`
+	SessionID  string            `json:"session_id,omitempty"`
+	ExpiresAt  *time.Time        `json:"expires_at,omitempty"`
 	MemoryType models.MemoryType `json:"memory_type"`
 	Content    string            `json:"content"`
 	Importance float64           `json:"importance,omitempty"`
@@ -241,6 +262,8 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 		TenantID:   req.TenantID,
 		AgentID:    req.AgentID,
 		Namespace:  req.Namespace,
+		SessionID:  req.SessionID,
+		ExpiresAt:  req.ExpiresAt,
 		MemoryType: req.MemoryType,
 		Content:    req.Content,
 		Importance: req.Importance,
@@ -254,10 +277,7 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 	change, syncMatched, err := s.commitChange(r.Context(), history.ChangeRequest{
 		EventType: models.EventMemoryCreated,
 		Memory:    memory,
-		Payload: map[string]any{
-			"memory_type": memory.MemoryType,
-			"content":     memory.Content,
-		},
+		Payload:   memory.Snapshot(),
 	})
 	if err != nil {
 		s.writeServiceError(w, r, err)
@@ -369,6 +389,7 @@ type updateMemoryRequest struct {
 	Importance      *float64          `json:"importance,omitempty"`
 	Confidence      *float64          `json:"confidence,omitempty"`
 	Metadata        map[string]any    `json:"metadata,omitempty"`
+	ExpiresAt       *time.Time        `json:"expires_at,omitempty"`
 }
 
 func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
@@ -411,16 +432,16 @@ func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
 	if req.Metadata != nil {
 		updated.Metadata = req.Metadata
 	}
+	if req.ExpiresAt != nil {
+		updated.ExpiresAt = req.ExpiresAt
+	}
 	updated.UpdatedAt = time.Now().UTC()
 
 	change, syncMatched, err := s.commitChange(r.Context(), history.ChangeRequest{
 		EventType:       models.EventMemoryUpdated,
 		Memory:          updated,
 		ExpectedVersion: req.ExpectedVersion,
-		Payload: map[string]any{
-			"memory_type": updated.MemoryType,
-			"content":     updated.Content,
-		},
+		Payload:         updated.Snapshot(),
 	})
 	if err != nil {
 		s.writeServiceError(w, r, err)
@@ -433,6 +454,49 @@ func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
 		TaskID:      change.IndexTaskID,
 		SyncMatched: syncMatched,
 	})
+}
+
+type feedbackRequest struct {
+	Helpful *bool `json:"helpful"`
+}
+
+type feedbackResponse struct {
+	MemoryID      string  `json:"memory_id"`
+	FeedbackScore float64 `json:"feedback_score"`
+}
+
+func (s *Server) handleFeedback(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.Header.Get(headerTenantID)
+	memoryID := r.PathValue("id")
+	if tenantID == "" || memoryID == "" {
+		writeError(w, http.StatusBadRequest, "X-Tenant-ID header and memory id are required")
+		return
+	}
+	recorder, ok := s.deps.Metadata.(FeedbackRecorder)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "feedback is not supported by this store")
+		return
+	}
+	var req feedbackRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Helpful == nil {
+		writeError(w, http.StatusBadRequest, "helpful is required")
+		return
+	}
+
+	signal := -1.0
+	if *req.Helpful {
+		signal = 1.0
+	}
+	score, err := recorder.RecordFeedback(r.Context(), tenantID, memoryID, signal, feedbackWeight)
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, feedbackResponse{MemoryID: memoryID, FeedbackScore: score})
 }
 
 type deleteMemoryResponse struct {
@@ -508,6 +572,7 @@ type extractRequest struct {
 	TenantID  string `json:"tenant_id,omitempty"`
 	AgentID   string `json:"agent_id,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 	Text      string `json:"text"`
 }
 
@@ -540,10 +605,11 @@ func (s *Server) handleExtractAsync(w http.ResponseWriter, r *http.Request) {
 		ID:        taskID,
 		QueueName: models.QueueExtraction,
 		Payload: map[string]any{
-			"tenant_id": req.TenantID,
-			"agent_id":  req.AgentID,
-			"namespace": req.Namespace,
-			"text":      req.Text,
+			"tenant_id":  req.TenantID,
+			"agent_id":   req.AgentID,
+			"namespace":  req.Namespace,
+			"session_id": req.SessionID,
+			"text":       req.Text,
 		},
 	})
 	if err != nil {
@@ -571,282 +637,6 @@ func (s *Server) commitChange(ctx context.Context, req history.ChangeRequest) (m
 		return applied[0], false, nil
 	}
 	return applied[0], s.deps.Matching.Notify(models.QueueIndexing), nil
-}
-
-type searchRequest struct {
-	TenantID    string                 `json:"tenant_id"`
-	MemoryType  models.MemoryType      `json:"memory_type,omitempty"`
-	Query       string                 `json:"query"`
-	Embedding   []float32              `json:"embedding,omitempty"`
-	Filter      map[string]any         `json:"filter,omitempty"`
-	Limit       int                    `json:"limit,omitempty"`
-	Consistency models.ConsistencyMode `json:"consistency,omitempty"`
-	MinEventID  int64                  `json:"min_event_id,omitempty"`
-}
-
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-	var req searchRequest
-	if err := s.decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if req.TenantID == "" {
-		req.TenantID = r.Header.Get(headerTenantID)
-	}
-	if req.TenantID == "" || (req.Query == "" && len(req.Embedding) == 0) {
-		writeError(w, http.StatusBadRequest, "tenant_id and query or embedding are required")
-		return
-	}
-	if req.Limit <= 0 {
-		req.Limit = defaultLimit
-	}
-	if req.Limit > maxSearchLimit {
-		req.Limit = maxSearchLimit
-	}
-
-	var preDegraded []string
-	if needsCheckpointWait(req.Consistency, req.MinEventID) && s.deps.Checkpoints != nil {
-		profileName := s.resolveProfileName(req.TenantID, req.MemoryType)
-		if !s.waitForCheckpoint(r.Context(), profileName, req.TenantID, req.MinEventID) {
-			preDegraded = append(preDegraded, "checkpoint_wait")
-		}
-	}
-
-	if len(req.Embedding) == 0 && req.Query != "" && s.deps.Embedder != nil && s.deps.Vector != nil {
-		embCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
-		vectors, err := s.deps.Embedder.EmbedBatch(embCtx, []string{req.Query})
-		cancel()
-		if err != nil || len(vectors) != 1 || len(vectors[0]) == 0 {
-			preDegraded = append(preDegraded, "embedder")
-		} else {
-			req.Embedding = vectors[0]
-		}
-	}
-
-	resultSets, degraded := s.scatterGather(r.Context(), req)
-	degraded = append(preDegraded, degraded...)
-
-	poolLimit := req.Limit * 2
-	if poolLimit < 20 {
-		poolLimit = 20
-	}
-	if poolLimit > maxSearchLimit {
-		poolLimit = maxSearchLimit
-	}
-
-	fused := FuseRRF(resultSets, defaultRRFConstant, poolLimit)
-	if s.deps.Graph != nil && len(fused) > 0 {
-		seedCount := min(len(fused), 5)
-		seedIDs := make([]string, seedCount)
-		for i := 0; i < seedCount; i++ {
-			seedIDs[i] = fused[i].MemoryID
-		}
-		graphCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
-		graphHits, err := s.deps.Graph.Traverse(graphCtx, req.TenantID, seedIDs, 2, poolLimit)
-		cancel()
-		if err != nil {
-			degraded = append(degraded, s.deps.Graph.Name())
-		} else if len(graphHits) > 0 {
-			seenPrimary := make(map[string]struct{})
-			for _, set := range resultSets {
-				for _, h := range set {
-					seenPrimary[h.MemoryID] = struct{}{}
-				}
-			}
-			novelGraphHits := make([]models.ScoredHit, 0, len(graphHits))
-			for _, h := range graphHits {
-				if _, exists := seenPrimary[h.MemoryID]; !exists {
-					novelGraphHits = append(novelGraphHits, h)
-				}
-			}
-			if len(novelGraphHits) > 0 {
-				weights := make([]float64, len(resultSets)+1)
-				for i := range resultSets {
-					weights[i] = 1.0
-				}
-				weights[len(resultSets)] = 0.9
-				resultSets = append(resultSets, novelGraphHits)
-				fused = FuseRRFWeighted(resultSets, weights, defaultRRFConstant, poolLimit)
-			}
-		}
-	}
-
-	s.metrics.RecordSearchDegraded(len(degraded))
-
-	ids := make([]string, len(fused))
-	for i, hit := range fused {
-		ids[i] = hit.MemoryID
-	}
-
-	memories, err := s.deps.Metadata.GetByIDs(r.Context(), req.TenantID, ids)
-	if err != nil {
-		s.writeServiceError(w, r, err)
-		return
-	}
-	byID := make(map[string]models.Memory, len(memories))
-	for _, m := range memories {
-		byID[m.ID] = m
-	}
-
-	items := make([]models.RankedMemory, 0, len(fused))
-	for _, hit := range fused {
-		memory, ok := byID[hit.MemoryID]
-		if !ok {
-			continue
-		}
-		items = append(items, models.RankedMemory{
-			Memory: memory,
-			Score:  hit.Score,
-			Source: hit.Source,
-		})
-	}
-
-	items = ApplyRankingSignals(items, time.Now().UTC(), DefaultRankingWeights())
-	if req.Query != "" && len(items) > 1 {
-		items = BoostQueryCoverage(req.Query, items)
-	}
-	if s.deps.Reranker != nil && req.Query != "" && len(items) > 1 {
-		rerankCtx, cancel := context.WithTimeout(r.Context(), s.deps.StoreTimeout)
-		reranked, err := s.deps.Reranker.Rerank(rerankCtx, req.Query, items)
-		cancel()
-		if err != nil {
-			degraded = append(degraded, "reranker")
-			s.metrics.RecordSearchDegraded(1)
-		} else {
-			items = reranked
-		}
-	}
-	if len(items) > req.Limit {
-		items = items[:req.Limit]
-	}
-
-	returnedIDs := make([]string, len(items))
-	for i, item := range items {
-		returnedIDs[i] = item.Memory.ID
-	}
-	if len(returnedIDs) > 0 {
-		if recorder, ok := s.deps.Metadata.(AccessRecorder); ok {
-			_ = recorder.RecordAccess(r.Context(), req.TenantID, returnedIDs)
-		}
-	}
-
-	writeJSON(w, http.StatusOK, models.SearchResult{
-		Items:          items,
-		DegradedStores: degraded,
-		LatencyMs:      time.Since(start).Milliseconds(),
-	})
-}
-
-func needsCheckpointWait(mode models.ConsistencyMode, minEventID int64) bool {
-	if minEventID <= 0 {
-		return false
-	}
-	return mode == models.ConsistencySession || mode == models.ConsistencyStrong
-}
-
-func (s *Server) resolveProfileName(tenantID string, memoryType models.MemoryType) string {
-	if s.deps.Router == nil {
-		return "local-default"
-	}
-	return s.deps.Router.Resolve(tenantID, memoryType).Name
-}
-
-func (s *Server) waitForCheckpoint(ctx context.Context, profileName string, tenantID string, minEventID int64) bool {
-	waitCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
-	defer cancel()
-
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		cp, err := s.deps.Checkpoints.GetCheckpoint(waitCtx, profileName, tenantID)
-		if err == nil && cp >= minEventID {
-			return true
-		}
-		select {
-		case <-waitCtx.Done():
-			return false
-		case <-ticker.C:
-		}
-	}
-}
-
-func (s *Server) scatterGather(ctx context.Context, req searchRequest) ([][]models.ScoredHit, []string) {
-	type outcome struct {
-		store string
-		hits  []models.ScoredHit
-		err   error
-	}
-
-	spec := storage.IndexSpec{TenantID: req.TenantID}
-	if s.deps.Router != nil {
-		profile := s.deps.Router.Resolve(req.TenantID, req.MemoryType)
-		spec.Profile = profile.Name
-		spec.ModelID = profile.Vector.EmbeddingModel
-		spec.Dimensions = profile.Vector.Dimensions
-		spec.Metric = profile.Vector.Metric
-		spec.Isolation = profile.Isolation
-	}
-
-	candidateLimit := req.Limit * 3
-	if candidateLimit < 30 {
-		candidateLimit = 30
-	}
-	if candidateLimit > maxSearchLimit {
-		candidateLimit = maxSearchLimit
-	}
-
-	var tasks []func() outcome
-	vector := s.deps.Vector
-	if s.deps.VectorPool != nil && spec.Profile != "" {
-		if pooled := s.deps.VectorPool.Vector(spec.Profile); pooled != nil {
-			vector = pooled
-		}
-	}
-	if vector != nil && len(req.Embedding) > 0 {
-		tasks = append(tasks, func() outcome {
-			storeCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
-			defer cancel()
-			hits, err := vector.Search(storeCtx, spec, storage.VectorQuery{
-				Embedding: req.Embedding,
-				Limit:     candidateLimit,
-				Filter:    req.Filter,
-			})
-			return outcome{store: vector.Name(), hits: hits, err: err}
-		})
-	}
-	if s.deps.Lexical != nil && req.Query != "" {
-		lexical := s.deps.Lexical
-		tasks = append(tasks, func() outcome {
-			storeCtx, cancel := context.WithTimeout(ctx, s.deps.StoreTimeout)
-			defer cancel()
-			hits, err := lexical.Search(storeCtx, req.TenantID, req.Query, req.Filter, candidateLimit)
-			return outcome{store: lexical.Name(), hits: hits, err: err}
-		})
-	}
-
-	outcomes := make([]outcome, len(tasks))
-	var wg sync.WaitGroup
-	for i, fn := range tasks {
-		wg.Add(1)
-		go func(idx int, work func() outcome) {
-			defer wg.Done()
-			outcomes[idx] = work()
-		}(i, fn)
-	}
-	wg.Wait()
-
-	resultSets := make([][]models.ScoredHit, 0, len(outcomes))
-	var degraded []string
-	for _, out := range outcomes {
-		if out.err != nil {
-			degraded = append(degraded, out.store)
-			continue
-		}
-		resultSets = append(resultSets, out.hits)
-	}
-	return resultSets, degraded
 }
 
 func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, target any) error {

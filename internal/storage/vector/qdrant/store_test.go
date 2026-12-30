@@ -156,7 +156,7 @@ func TestStoreLifecycleQuantizationAndCaching(t *testing.T) {
 		Embedding: []float32{0.5, 0.5},
 		Limit:     2,
 		EfSearch:  64,
-		Filter:    map[string]any{"memory_type": "semantic"},
+		Scope:     models.SearchScope{Metadata: map[string]any{"memory_type": "semantic"}},
 	})
 	if err != nil {
 		t.Fatalf("search: %v", err)

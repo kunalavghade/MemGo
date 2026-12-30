@@ -15,26 +15,6 @@ import (
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 )
 
-func BenchmarkFuseRRF(b *testing.B) {
-	sets := make([][]models.ScoredHit, 3)
-	for s := range sets {
-		hits := make([]models.ScoredHit, 50)
-		for i := range hits {
-			hits[i] = models.ScoredHit{
-				MemoryID: fmt.Sprintf("mem-%d", (i+s*7)%80),
-				Score:    1.0 - float64(i)*0.01,
-				Source:   fmt.Sprintf("src-%d", s),
-			}
-		}
-		sets[s] = hits
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = frontend.FuseRRF(sets, 60, 10)
-	}
-}
-
 func BenchmarkApplyRankingSignals(b *testing.B) {
 	now := time.Now().UTC()
 	items := make([]models.RankedMemory, 50)

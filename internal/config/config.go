@@ -17,7 +17,10 @@ const (
 	RoleWorker   Role = "worker"
 )
 
-const minTaskLease = 5 * time.Second
+const (
+	minTaskLease    = 5 * time.Second
+	maxContextTurns = 10
+)
 
 type Config struct {
 	Role                Role
@@ -61,9 +64,14 @@ type Config struct {
 	DefaultProfile      string
 	RequestTimeout      time.Duration
 	StoreTimeout        time.Duration
+	QueryEmbedTimeout   time.Duration
+	TaskRetention       time.Duration
+	ContextTurns        int
+	VectorIndexMinRows  int
 	ShutdownTimeout     time.Duration
 	PollTimeout         time.Duration
 	TaskLease           time.Duration
+	TaskRecheckInterval time.Duration
 	ReflectionInterval  time.Duration
 	WorkerConcurrency   int
 	MaxBatchSize        int
@@ -124,6 +132,30 @@ func LoadFromEnv() (Config, error) {
 	} else if ok {
 		cfg.StoreTimeout = v
 	}
+	if v, ok, err := readDurationEnv("MEMGO_QUERY_EMBED_TIMEOUT"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.QueryEmbedTimeout = v
+	}
+	if v, ok, err := readDurationEnv("MEMGO_TASK_RETENTION"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.TaskRetention = v
+	} else {
+		cfg.TaskRetention = 7 * 24 * time.Hour
+	}
+	if v, ok, err := readIntEnv("MEMGO_CONTEXT_TURNS"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.ContextTurns = v
+	} else {
+		cfg.ContextTurns = 2
+	}
+	if v, ok, err := readIntEnv("MEMGO_VECTOR_INDEX_MIN_ROWS"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.VectorIndexMinRows = v
+	}
 	if v, ok, err := readDurationEnv("MEMGO_SHUTDOWN_TIMEOUT"); err != nil {
 		errs = append(errs, err)
 	} else if ok {
@@ -133,6 +165,11 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.PollTimeout = v
+	}
+	if v, ok, err := readDurationEnv("MEMGO_TASK_RECHECK_INTERVAL"); err != nil {
+		return Config{}, err
+	} else if ok {
+		cfg.TaskRecheckInterval = v
 	}
 	if v, ok, err := readDurationEnv("MEMGO_TASK_LEASE"); err != nil {
 		errs = append(errs, err)
@@ -214,11 +251,20 @@ func (c *Config) applyDefaults() {
 	if c.StoreTimeout <= 0 {
 		c.StoreTimeout = 250 * time.Millisecond
 	}
+	if c.QueryEmbedTimeout <= 0 {
+		c.QueryEmbedTimeout = min(2*time.Second, c.RequestTimeout)
+	}
+	if c.VectorIndexMinRows <= 0 {
+		c.VectorIndexMinRows = 50000
+	}
 	if c.ShutdownTimeout <= 0 {
 		c.ShutdownTimeout = 15 * time.Second
 	}
 	if c.PollTimeout <= 0 {
 		c.PollTimeout = 30 * time.Second
+	}
+	if c.TaskRecheckInterval == 0 {
+		c.TaskRecheckInterval = 500 * time.Millisecond
 	}
 	if c.TaskLease == 0 {
 		c.TaskLease = time.Minute
@@ -253,8 +299,20 @@ func (c Config) Validate() error {
 	if c.StoreTimeout > c.RequestTimeout {
 		errs = append(errs, errors.New("store timeout must not exceed request timeout"))
 	}
+	if c.TaskRecheckInterval < 0 {
+		errs = append(errs, errors.New("task recheck interval must be positive"))
+	}
 	if c.TaskLease < minTaskLease {
 		errs = append(errs, fmt.Errorf("task lease must be at least %s", minTaskLease))
+	}
+	if c.QueryEmbedTimeout > c.RequestTimeout {
+		errs = append(errs, errors.New("query embed timeout must not exceed request timeout"))
+	}
+	if c.TaskRetention < 0 {
+		errs = append(errs, errors.New("task retention must not be negative"))
+	}
+	if c.ContextTurns < 0 || c.ContextTurns > maxContextTurns {
+		errs = append(errs, fmt.Errorf("context turns must be between 0 and %d", maxContextTurns))
 	}
 	if c.WorkerConcurrency < 1 {
 		errs = append(errs, errors.New("worker concurrency must be at least 1"))
