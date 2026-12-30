@@ -559,7 +559,6 @@ func (s *Server) handleExtractAsync(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// commitChange saves the change with its indexing task and reports whether a worker was waiting for it.
 func (s *Server) commitChange(ctx context.Context, req history.ChangeRequest) (models.MemoryChange, bool, error) {
 	if s.deps.Matching != nil {
 		req.IndexTaskID = newID()

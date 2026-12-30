@@ -13,7 +13,6 @@ type EventRepository interface {
 	Append(ctx context.Context, event models.HistoryEvent) (models.HistoryEvent, error)
 	ListByMemory(ctx context.Context, tenantID string, memoryID string) ([]models.HistoryEvent, error)
 	ListSince(ctx context.Context, tenantID string, afterEventID int64, limit int) ([]models.HistoryEvent, error)
-	// Commit applies the whole commit or none of it, returning models.ErrConflict when a memory is not at the expected version.
 	Commit(ctx context.Context, commit models.Commit) ([]models.MemoryChange, error)
 }
 
@@ -87,7 +86,6 @@ func (s *Service) Append(ctx context.Context, req AppendRequest) (models.History
 	return appended, nil
 }
 
-// Commit atomically records events, applies them to the memory rows and schedules follow-up tasks.
 func (s *Service) Commit(ctx context.Context, req CommitRequest) ([]models.MemoryChange, error) {
 	now := s.now()
 	commit := models.Commit{

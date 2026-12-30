@@ -13,7 +13,6 @@ import (
 
 const uniqueViolationCode = "23505"
 
-// querier is satisfied by both the pool and a transaction, so single writes and commits share the same SQL.
 type querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row

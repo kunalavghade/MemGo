@@ -12,7 +12,6 @@ import (
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 )
 
-// idleStore signals each time a poller finds the queue empty and is about to wait.
 type idleStore struct {
 	*memory.Store
 	idle chan struct{}

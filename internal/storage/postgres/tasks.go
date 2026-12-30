@@ -80,8 +80,6 @@ func (s *Store) ExtendLease(ctx context.Context, task models.Task, lease time.Du
 	`, lease.Seconds())
 }
 
-// ReclaimExpired releases tasks whose worker stopped renewing its lease, failing those out of retries.
-// Rows claimed before leases existed have no expiry, so their claim time is approximated by available_at.
 func (s *Store) ReclaimExpired(ctx context.Context, maxRetries int, lease time.Duration) ([]models.Task, error) {
 	rows, err := s.pool.Query(ctx, `
 		UPDATE task_queues
@@ -144,7 +142,6 @@ func (s *Store) Requeue(ctx context.Context, task models.Task, retryCount int, a
 	`, retryCount, availableAt)
 }
 
-// updateHeldTask runs an update guarded by the attempt number, so a worker that lost its lease cannot disturb the new owner.
 func (s *Store) updateHeldTask(ctx context.Context, action string, task models.Task, query string, args ...any) error {
 	tag, err := s.pool.Exec(ctx, query, append([]any{task.ID, task.RetryCount}, args...)...)
 	if err != nil {

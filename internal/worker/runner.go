@@ -12,8 +12,7 @@ import (
 )
 
 const (
-	ackTimeout = 5 * time.Second
-	// leaseRenewalsPerPeriod leaves room for two missed renewals before a lease expires.
+	ackTimeout             = 5 * time.Second
 	leaseRenewalsPerPeriod = 3
 )
 
@@ -182,7 +181,6 @@ func (r *Runner) logAckError(message string, task models.Task, err error) {
 	r.opts.Logger.Error(message, "task_id", task.ID, "queue", task.QueueName, "error", err)
 }
 
-// holdLease renews the task's lease until release is called, cancelling the returned context if the task is lost.
 func (r *Runner) holdLease(ctx context.Context, task models.Task) (context.Context, context.CancelFunc) {
 	taskCtx, cancel := context.WithCancel(ctx)
 	go func() {

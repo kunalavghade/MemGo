@@ -1,17 +1,14 @@
 package models
 
-// MemoryChange is one history event together with the memory row it produces.
 type MemoryChange struct {
 	Event       HistoryEvent
 	Memory      Memory
 	IndexTaskID string
 }
 
-// Commit groups everything that must become durable together.
 type Commit struct {
-	Changes []MemoryChange
-	Tasks   []Task
-	// CompletesTaskID marks the task that produced this commit as done, so a crash right after cannot replay it.
+	Changes         []MemoryChange
+	Tasks           []Task
 	CompletesTaskID string
 }
 
@@ -21,7 +18,6 @@ func (c MemoryChange) WithEventID(eventID int64) MemoryChange {
 	return c
 }
 
-// IndexTask returns the projection task for the change, or false when none was requested.
 func (c MemoryChange) IndexTask() (Task, bool) {
 	if c.IndexTaskID == "" {
 		return Task{}, false

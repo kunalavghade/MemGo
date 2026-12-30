@@ -14,7 +14,6 @@ import (
 type TaskRepository interface {
 	Enqueue(ctx context.Context, task models.Task) error
 	ClaimNext(ctx context.Context, queueName string, lease time.Duration) (models.Task, error)
-	// ExtendLease, Fail and Requeue return models.ErrTaskLost when the task is no longer held at that attempt.
 	ExtendLease(ctx context.Context, task models.Task, lease time.Duration) error
 	Fail(ctx context.Context, task models.Task) error
 	ReclaimExpired(ctx context.Context, maxRetries int, lease time.Duration) ([]models.Task, error)
@@ -30,7 +29,6 @@ type waiter struct {
 
 type Option func(*Service)
 
-// WithTaskLease sets how long a claimed task may go without renewal before it is given to another worker.
 func WithTaskLease(lease time.Duration) Option {
 	return func(s *Service) {
 		if lease > 0 {
@@ -64,7 +62,6 @@ func (s *Service) TaskLease() time.Duration {
 	return s.lease
 }
 
-// Enqueue persists the task before waking a worker and reports whether one was waiting.
 func (s *Service) Enqueue(ctx context.Context, task models.Task) (bool, error) {
 	if task.ID == "" || task.QueueName == "" {
 		return false, fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
@@ -80,7 +77,6 @@ func (s *Service) Enqueue(ctx context.Context, task models.Task) (bool, error) {
 	return s.Notify(task.QueueName), nil
 }
 
-// Notify wakes one worker waiting on the queue and reports whether there was one.
 func (s *Service) Notify(queueName string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -101,7 +97,6 @@ func (s *Service) Poll(ctx context.Context, queueName string) (models.Task, erro
 		if err := ctx.Err(); err != nil {
 			return models.Task{}, err
 		}
-		// Registering before claiming means a task saved in between still wakes this worker.
 		w := s.addWaiter(queueName)
 		task, err := s.repo.ClaimNext(ctx, queueName, s.lease)
 		if err == nil {
@@ -130,7 +125,6 @@ func (s *Service) Fail(ctx context.Context, task models.Task) error {
 	return s.repo.Fail(ctx, task)
 }
 
-// ReclaimExpired returns tasks abandoned by dead workers to their queues, or fails them once out of retries.
 func (s *Service) ReclaimExpired(ctx context.Context, maxRetries int) ([]models.Task, error) {
 	reclaimed, err := s.repo.ReclaimExpired(ctx, maxRetries, s.lease)
 	if err != nil {
@@ -172,7 +166,6 @@ func (s *Service) addWaiter(queueName string) *waiter {
 	return w
 }
 
-// releaseWaiter unregisters w, passing on a wake-up it received but did not use.
 func (s *Service) releaseWaiter(queueName string, w *waiter) {
 	if !s.removeWaiter(queueName, w) {
 		s.Notify(queueName)

@@ -16,7 +16,6 @@ const crashTenant = "t-crash"
 
 var errCrash = errors.New("simulated crash")
 
-// crashyStore fails the first commit, either before anything is saved or after everything is.
 type crashyStore struct {
 	*memory.Store
 	crashBefore bool
@@ -37,12 +36,11 @@ func (s *crashyStore) Commit(ctx context.Context, commit models.Commit) ([]model
 }
 
 type crashScenario struct {
-	name    string
-	queue   string
-	payload map[string]any
-	seed    []string
-	want    []string
-	// wantIndexTasks counts the projections that must be scheduled once the task has succeeded.
+	name           string
+	queue          string
+	payload        map[string]any
+	seed           []string
+	want           []string
 	wantIndexTasks int
 	handler        func(store *crashyStore, hist *history.Service, matcher *matching.Service) worker.Handler
 }

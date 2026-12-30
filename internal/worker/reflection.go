@@ -209,7 +209,6 @@ func (r *Reflector) SweepExpired(ctx context.Context, batchSize int) (int, error
 	return deleted, nil
 }
 
-// deleteMemory reports false when the memory changed or disappeared since it was read.
 func (r *Reflector) deleteMemory(ctx context.Context, memory models.Memory, payload map[string]any) (bool, error) {
 	_, err := commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
 		Changes: []history.ChangeRequest{deleteRequest(memory, payload)},

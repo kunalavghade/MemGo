@@ -17,7 +17,6 @@ const (
 	RoleWorker   Role = "worker"
 )
 
-// minTaskLease keeps lease renewals from overloading the database or expiring on a brief pause.
 const minTaskLease = 5 * time.Second
 
 type Config struct {

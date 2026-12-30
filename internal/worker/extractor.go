@@ -126,7 +126,6 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 		req.Changes = append(req.Changes, e.createRequest(task, resolvedIDs[idx], fact))
 	}
 
-	// Links go first because committing completes the task, after which a missed link would never be retried.
 	if err := e.linkFacts(ctx, tenantID, resolvedIDs, relations); err != nil {
 		return err
 	}

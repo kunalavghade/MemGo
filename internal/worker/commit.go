@@ -9,7 +9,6 @@ import (
 	"github.com/kunalavghade/MemGo/internal/models"
 )
 
-// commitChanges commits the request with an indexing task per change, then wakes workers for the scheduled tasks.
 func commitChanges(ctx context.Context, hist *history.Service, matcher *matching.Service, req history.CommitRequest) ([]models.MemoryChange, error) {
 	if matcher != nil {
 		for i := range req.Changes {
