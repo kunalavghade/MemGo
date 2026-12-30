@@ -23,6 +23,31 @@ type Profile struct {
 	Isolation IsolationMode `json:"isolation"`
 }
 
+func (p Profile) WithVectorDefaults(modelID string, dimensions int) Profile {
+	if p.Vector.EmbeddingModel == "" {
+		p.Vector.EmbeddingModel = modelID
+	}
+	if p.Vector.Dimensions <= 0 {
+		p.Vector.Dimensions = dimensions
+	}
+	return p
+}
+
+func (p Profile) IndexSpec(tenantID string) IndexSpec {
+	metric := p.Vector.Metric
+	if metric == "" {
+		metric = MetricCosine
+	}
+	return IndexSpec{
+		Profile:    p.Name,
+		TenantID:   tenantID,
+		ModelID:    p.Vector.EmbeddingModel,
+		Dimensions: p.Vector.Dimensions,
+		Metric:     metric,
+		Isolation:  p.Isolation,
+	}
+}
+
 type RouteMatch struct {
 	TenantID   string            `json:"tenant_id,omitempty"`
 	MemoryType models.MemoryType `json:"memory_type,omitempty"`

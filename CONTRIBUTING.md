@@ -39,7 +39,8 @@ Requests flow `frontend` → `history` and `matching` → `storage`. Dependencie
 2. Register it in `register.go`, following a neighbouring driver.
 3. Add `cmd/memgo/drivers_<name>.go` with a build tag, so nobody pays for a driver they do not use.
 4. Add its settings to `internal/config`, and pass them on in `cmd/memgo/runtime.go`.
-5. Add unit tests with a fake HTTP server, and an `integration_test.go` that runs against the real database. Mocks alone have hidden real bugs here.
+5. Add unit tests with a fake HTTP server, and an `integration_test.go` that passes the driver to `storagetest.RunVectorStore`. Mocks alone have hidden real bugs here.
+6. Add the database to `docker-compose.smoke.yml`, `scripts/live-db.sh` and the `databases` job in `ci.yml`, so it is tested for real on every pull request.
 
 Always filter by tenant, and never paste a filter key or value into a query as raw text.
 

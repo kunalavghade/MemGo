@@ -193,3 +193,15 @@ func TestCollectionNameIsolatesTenants(t *testing.T) {
 		t.Fatalf("expected distinct collections per tenant")
 	}
 }
+
+func TestQdrantConditionsAndScores(t *testing.T) {
+	if _, ok := fieldCondition("ratio", 1.5)["range"]; !ok {
+		t.Error("qdrant cannot match a fractional number, a range is needed")
+	}
+	if _, ok := fieldCondition("level", float64(2))["match"]; !ok {
+		t.Error("a whole number must use match")
+	}
+	if near, far := pointScore(storage.MetricL2, 0), pointScore(storage.MetricL2, 2); near <= far {
+		t.Errorf("a closer point must score higher, got %v and %v", near, far)
+	}
+}

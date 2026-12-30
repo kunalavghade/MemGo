@@ -106,6 +106,9 @@ func TestExtractorRoutesDuplicateToConflictQueue(t *testing.T) {
 	matcher := matching.NewService(store)
 	ctx := context.Background()
 
+	if _, err := store.Create(ctx, models.Memory{ID: "mem-existing", TenantID: "t-1", Content: "prefers Go"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.UpsertBatch(ctx, storage.IndexSpec{TenantID: "t-1"}, []storage.VectorRecord{{
 		MemoryID:   "mem-existing",
 		TenantID:   "t-1",

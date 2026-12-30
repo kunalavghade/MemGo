@@ -4,6 +4,7 @@ package neo4j
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 	"github.com/kunalavghade/MemGo/internal/models"
 )
 
-func TestIntegrationNeo4jLifecycle(t *testing.T) {
+func TestIntegrationNeo4j(t *testing.T) {
 	baseURL := os.Getenv("NEO4J_URL")
 	if baseURL == "" {
 		t.Skip("NEO4J_URL not set")
@@ -30,21 +31,46 @@ func TestIntegrationNeo4jLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	tenantID := "00000000-0000-4000-8000-000000000099"
+	tenantID := fmt.Sprintf("contract-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
-		_ = store.DeleteMemory(context.Background(), tenantID, "smoke-a")
-		_ = store.DeleteMemory(context.Background(), tenantID, "smoke-b")
+		for _, id := range []string{"a", "b", "c", "d"} {
+			_ = store.DeleteMemory(context.Background(), tenantID, id)
+		}
 	})
-
-	err = store.UpsertEdges(ctx, tenantID, []models.Edge{
-		{MemoryID: "smoke-a", RelatedMemoryID: "smoke-b", RelationType: "RELATED_TO"},
-	})
-	if err != nil {
-		t.Fatalf("upsert edges: %v", err)
+	edges := []models.Edge{
+		{MemoryID: "a", RelatedMemoryID: "b", RelationType: "RELATED_TO"},
+		{MemoryID: "b", RelatedMemoryID: "c", RelationType: "SUPPORTS"},
+		{MemoryID: "c", RelatedMemoryID: "d", RelationType: "RELATED_TO"},
+		{MemoryID: "c", RelatedMemoryID: "a", RelationType: "RELATED_TO"},
+	}
+	for range 2 {
+		if err := store.UpsertEdges(ctx, tenantID, edges); err != nil {
+			t.Fatalf("upsert edges: %v", err)
+		}
+	}
+	traverse := func(tenant string) []models.ScoredHit {
+		t.Helper()
+		hits, err := store.Traverse(ctx, tenant, []string{"a"}, 2, 5)
+		if err != nil {
+			t.Fatalf("traverse: %v", err)
+		}
+		return hits
 	}
 
-	hits, err := store.Traverse(ctx, tenantID, []string{"smoke-a"}, 2, 5)
-	if err != nil || len(hits) != 1 || hits[0].MemoryID != "smoke-b" {
-		t.Fatalf("unexpected neo4j hits: hits=%+v err=%v", hits, err)
+	hits := traverse(tenantID)
+	if len(hits) != 2 || hits[0].MemoryID != "b" || hits[1].MemoryID != "c" {
+		t.Fatalf("got %+v want b then c, without d or the start", hits)
+	}
+	if hits[0].Score != 1 || hits[1].Score != 0.5 {
+		t.Fatalf("scores must fall with distance, got %+v", hits)
+	}
+	if leaked := traverse(tenantID + "-other"); len(leaked) != 0 {
+		t.Fatalf("another tenant sees %+v", leaked)
+	}
+	if err := store.DeleteMemory(ctx, tenantID, "b"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if left := traverse(tenantID); len(left) != 0 {
+		t.Fatalf("got %+v after deleting the only path", left)
 	}
 }

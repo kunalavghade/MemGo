@@ -24,7 +24,7 @@ func openRouting(ctx context.Context, cfg config.Config, deps runtimeDeps) (*rou
 		}
 		return &routing{pool: pool, router: router, profiles: profiles}, nil
 	}
-	router, profiles, err := storage.LoadRouterFromFile(cfg.StorageConfigPath)
+	router, profiles, err := storage.LoadRouterFromFile(cfg.StorageConfigPath, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
 	if err != nil {
 		return nil, fmt.Errorf("loading storage config %s: %w", cfg.StorageConfigPath, err)
 	}
