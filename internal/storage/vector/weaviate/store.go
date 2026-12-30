@@ -2,12 +2,14 @@ package weaviate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ const (
 	defaultBatchMax  = 256
 	defaultTimeout   = 10 * time.Second
 	maxResponseBytes = 4 << 20
+	scopedClass      = "MemGo memories with filter tokens"
 )
 
 type Config struct {
@@ -40,6 +43,8 @@ type Store struct {
 	client  *http.Client
 	mu      sync.RWMutex
 	ensured bool
+
+	mayHoldOlderVectors bool
 }
 
 func New(cfg Config) (*Store, error) {
@@ -84,7 +89,7 @@ func (s *Store) Name() string {
 func (s *Store) Capabilities() storage.Capabilities {
 	return storage.Capabilities{
 		SupportsHybrid:       true,
-		SupportsNativeFilter: false,
+		SupportsNativeFilter: true,
 		SupportsBatchUpsert:  true,
 		SupportsQuantization: true,
 		MaxBatchSize:         defaultBatchMax,
@@ -100,6 +105,26 @@ func (s *Store) Capabilities() storage.Capabilities {
 	}
 }
 
+type classSchema struct {
+	Description string `json:"description"`
+	Properties  []struct {
+		Name string `json:"name"`
+	} `json:"properties"`
+}
+
+func (c classSchema) hasProperty(name string) bool {
+	for _, property := range c.Properties {
+		if property.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func tokensSchema() map[string]any {
+	return map[string]any{"name": tokensProperty, "dataType": []string{"text[]"}, "tokenization": "field"}
+}
+
 func (s *Store) EnsureIndex(ctx context.Context, spec storage.IndexSpec) error {
 	s.mu.RLock()
 	ok := s.ensured
@@ -108,45 +133,73 @@ func (s *Store) EnsureIndex(ctx context.Context, spec storage.IndexSpec) error {
 		return nil
 	}
 
-	path := "/v1/schema/" + url.PathEscape(s.class)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
+	class, found, err := s.readClass(ctx)
 	if err != nil {
-		return fmt.Errorf("creating weaviate schema check: %w", err)
+		return err
+	}
+	if !found {
+		if err := s.createClass(ctx, spec); err != nil {
+			return err
+		}
+	} else if !class.hasProperty(tokensProperty) {
+		path := "/v1/schema/" + url.PathEscape(s.class) + "/properties"
+		if err := s.doJSON(ctx, http.MethodPost, path, tokensSchema(), nil); err != nil {
+			return fmt.Errorf("adding %s to weaviate class %s: %w", tokensProperty, s.class, err)
+		}
+	}
+
+	s.mu.Lock()
+	s.ensured = true
+	s.mayHoldOlderVectors = found && class.Description != scopedClass
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) readClass(ctx context.Context) (classSchema, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/v1/schema/"+url.PathEscape(s.class), nil)
+	if err != nil {
+		return classSchema{}, false, fmt.Errorf("creating weaviate schema check: %w", err)
 	}
 	if s.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+s.apiKey)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("checking weaviate class %s: %w", s.class, err)
+		return classSchema{}, false, fmt.Errorf("checking weaviate class %s: %w", s.class, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
-
 	if resp.StatusCode == http.StatusNotFound {
-		body := map[string]any{
-			"class":      s.class,
-			"vectorizer": "none",
-			"vectorIndexConfig": map[string]any{
-				"distance": weaviateDistance(spec.Metric),
-			},
-			"properties": []map[string]any{
-				{"name": "memory_id", "dataType": []string{"text"}},
-				{"name": "tenant_id", "dataType": []string{"text"}, "tokenization": "field"},
-				{"name": "memory_type", "dataType": []string{"text"}},
-				{"name": "version", "dataType": []string{"int"}},
-			},
-		}
-		if err := s.doJSON(ctx, http.MethodPost, "/v1/schema", body, nil); err != nil {
-			return fmt.Errorf("creating weaviate class %s: %w", s.class, err)
-		}
-	} else if resp.StatusCode >= 300 {
-		return fmt.Errorf("weaviate schema check status %d", resp.StatusCode)
+		return classSchema{}, false, nil
 	}
+	if resp.StatusCode >= 300 {
+		return classSchema{}, false, fmt.Errorf("weaviate schema check status %d", resp.StatusCode)
+	}
+	var class classSchema
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&class); err != nil {
+		return classSchema{}, false, fmt.Errorf("decoding weaviate class %s: %w", s.class, err)
+	}
+	return class, true, nil
+}
 
-	s.mu.Lock()
-	s.ensured = true
-	s.mu.Unlock()
+func (s *Store) createClass(ctx context.Context, spec storage.IndexSpec) error {
+	body := map[string]any{
+		"class":       s.class,
+		"description": scopedClass,
+		"vectorizer":  "none",
+		"vectorIndexConfig": map[string]any{
+			"distance": weaviateDistance(spec.Metric),
+		},
+		"properties": []map[string]any{
+			{"name": "memory_id", "dataType": []string{"text"}},
+			{"name": "tenant_id", "dataType": []string{"text"}, "tokenization": "field"},
+			{"name": "memory_type", "dataType": []string{"text"}},
+			{"name": "version", "dataType": []string{"int"}},
+			tokensSchema(),
+		},
+	}
+	if err := s.doJSON(ctx, http.MethodPost, "/v1/schema", body, nil); err != nil {
+		return fmt.Errorf("creating weaviate class %s: %w", s.class, err)
+	}
 	return nil
 }
 
@@ -161,11 +214,16 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 		end := min(start+defaultBatchMax, len(records))
 		objects := make([]map[string]any, 0, end-start)
 		for _, rec := range records[start:end] {
+			tokens, err := recordTokens(rec)
+			if err != nil {
+				return err
+			}
 			props := map[string]any{
-				"memory_id":   rec.MemoryID,
-				"tenant_id":   rec.TenantID,
-				"memory_type": string(rec.MemoryType),
-				"version":     rec.Version,
+				tokensProperty: tokens,
+				"memory_id":    rec.MemoryID,
+				"tenant_id":    rec.TenantID,
+				"memory_type":  string(rec.MemoryType),
+				"version":      rec.Version,
 			}
 			objects = append(objects, map[string]any{
 				"class":      s.class,
@@ -248,36 +306,72 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		limit = 10
 	}
 
-	gql := buildGraphQLQuery(s.class, spec.TenantID, query.Embedding, limit)
-	var resp struct {
-		Data struct {
-			Get map[string][]struct {
-				MemoryID   string `json:"memory_id"`
-				Additional struct {
-					Distance float64 `json:"distance"`
-				} `json:"_additional"`
-			} `json:"Get"`
-		} `json:"data"`
-		Errors []apiError `json:"errors"`
+	tokens, err := scopeTokens(query.Scope)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.doJSON(ctx, http.MethodPost, "/v1/graphql", map[string]string{"query": gql}, &resp); err != nil {
-		return nil, fmt.Errorf("weaviate search: %w", err)
+	rows, err := s.query(ctx, whereClause(spec.TenantID, tokens), query.Embedding, limit)
+	if err != nil {
+		return nil, err
 	}
-
-	if len(resp.Errors) > 0 {
-		return nil, fmt.Errorf("weaviate search: %s", resp.Errors[0].Message)
+	if len(tokens) > 0 && s.hasOlderVectors() {
+		older, err := s.olderRows(ctx, spec.TenantID, query.Embedding, limit)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, older...)
+		slices.SortStableFunc(rows, func(a, b row) int { return cmp.Compare(a.Additional.Distance, b.Additional.Distance) })
+		rows = rows[:min(limit, len(rows))]
 	}
 
-	rows := resp.Data.Get[s.class]
 	hits := make([]models.ScoredHit, 0, len(rows))
-	for _, row := range rows {
+	for _, found := range rows {
 		hits = append(hits, models.ScoredHit{
-			MemoryID: row.MemoryID,
-			Score:    distanceToScore(spec.Metric, row.Additional.Distance),
+			MemoryID: found.MemoryID,
+			Score:    distanceToScore(spec.Metric, found.Additional.Distance),
 			Source:   "vector:" + DriverName,
 		})
 	}
 	return hits, nil
+}
+
+type row struct {
+	MemoryID   string   `json:"memory_id"`
+	Tokens     []string `json:"filter_tokens"`
+	Additional struct {
+		Distance float64 `json:"distance"`
+	} `json:"_additional"`
+}
+
+func (s *Store) hasOlderVectors() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.mayHoldOlderVectors
+}
+
+func (s *Store) olderRows(ctx context.Context, tenantID string, embedding []float32, limit int) ([]row, error) {
+	rows, err := s.query(ctx, whereClause(tenantID, nil), embedding, limit)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r row) bool { return len(r.Tokens) > 0 }), nil
+}
+
+func (s *Store) query(ctx context.Context, where string, embedding []float32, limit int) ([]row, error) {
+	var resp struct {
+		Data struct {
+			Get map[string][]row `json:"Get"`
+		} `json:"data"`
+		Errors []apiError `json:"errors"`
+	}
+	body := map[string]string{"query": buildGraphQLQuery(s.class, where, embedding, limit)}
+	if err := s.doJSON(ctx, http.MethodPost, "/v1/graphql", body, &resp); err != nil {
+		return nil, fmt.Errorf("weaviate search: %w", err)
+	}
+	if len(resp.Errors) > 0 {
+		return nil, fmt.Errorf("weaviate search: %s", resp.Errors[0].Message)
+	}
+	return resp.Data.Get[s.class], nil
 }
 
 func (s *Store) Close() error {
@@ -345,13 +439,13 @@ func distanceToScore(metric storage.DistanceMetric, distance float64) float64 {
 	}
 }
 
-func buildGraphQLQuery(className string, tenantID string, vector []float32, limit int) string {
+func buildGraphQLQuery(className string, where string, vector []float32, limit int) string {
 	vecStr := make([]string, len(vector))
 	for i, v := range vector {
 		vecStr[i] = strconv.FormatFloat(float64(v), 'g', -1, 32)
 	}
 	return fmt.Sprintf(
-		`{Get{%s(limit:%d nearVector:{vector:[%s]} where:{path:["tenant_id"] operator:Equal valueText:%q}){memory_id _additional{distance}}}}`,
-		className, limit, strings.Join(vecStr, ","), tenantID,
+		`{Get{%s(limit:%d nearVector:{vector:[%s]} where:%s){memory_id %s _additional{distance}}}}`,
+		className, limit, strings.Join(vecStr, ","), where, tokensProperty,
 	)
 }

@@ -96,7 +96,7 @@ func TestBackfillSkipsMemoriesDeletedLater(t *testing.T) {
 	appendEvent(t, store, "gone", models.EventMemoryCreated, 1, map[string]any{"content": "x"})
 	appendEvent(t, store, "gone", models.EventMemoryDeleted, 2, nil)
 	projector := worker.NewProjector(worker.ProjectorDeps{Metadata: store, Vector: store, Embedder: &textEmbedder{}, Checkpoints: store})
-	processed, err := projector.BackfillTenant(context.Background(), store, "t-1", storage.Profile{Name: "p"}, 10)
+	processed, err := projector.BackfillTenant(context.Background(), store, worker.BackfillRequest{TenantID: "t-1", Profile: storage.Profile{Name: "p"}, BatchSize: 10})
 	if err != nil || processed != 2 {
 		t.Fatalf("got processed=%d err=%v want 2", processed, err)
 	}

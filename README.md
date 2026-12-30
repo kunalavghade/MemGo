@@ -174,6 +174,12 @@ If an older version lost memories in a crash, `memgo repair --tenant=<tenant-uui
 
 Things to check when upgrading from 0.2: gRPC callers must now send their own API key; a tenant key can no longer name another tenant in the request body; and a malformed `MEMGO_TENANT_API_KEYS` entry stops start-up. Milvus collections could not be created before 0.3, so run `memgo backfill` if you had selected Milvus.
 
+If you use Qdrant, ChromaDB, Milvus, Weaviate or Pinecone, re-index each tenant once after upgrading, so searches for one agent, namespace or session are filtered inside the database. Until then older memories are still found, but one agent's results can be crowded out by others. The server can stay up; every memory is embedded again:
+
+```bash
+memgo backfill --tenant=<tenant-uuid> --profile=<profile> --reindex
+```
+
 Zero-downtime profile migration:
 
 ```bash

@@ -14,7 +14,10 @@ type indexedStore struct{ *memory.Store }
 
 func (s indexedStore) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records []storage.VectorRecord) error {
 	for _, record := range records {
-		if _, err := s.Create(ctx, models.Memory{ID: record.MemoryID, TenantID: record.TenantID, Metadata: record.Metadata}); err != nil {
+		if _, err := s.Create(ctx, models.Memory{
+			ID: record.MemoryID, TenantID: record.TenantID, MemoryType: record.MemoryType,
+			AgentID: record.AgentID, Namespace: record.Namespace, SessionID: record.SessionID, Metadata: record.Metadata,
+		}); err != nil {
 			return err
 		}
 	}
@@ -22,5 +25,7 @@ func (s indexedStore) UpsertBatch(ctx context.Context, spec storage.IndexSpec, r
 }
 
 func TestVectorStoreContract(t *testing.T) {
-	storagetest.RunVectorStore(t, func(*testing.T) storage.VectorStore { return indexedStore{memory.NewStore()} })
+	storagetest.RunVectorStore(t, storagetest.VectorDriver{
+		Open: func(*testing.T) storage.VectorStore { return indexedStore{memory.NewStore()} },
+	})
 }

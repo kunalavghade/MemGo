@@ -102,6 +102,9 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 		vectors := make([]map[string]any, 0, end-start)
 		for _, rec := range records[start:end] {
 			meta := storage.ScalarMetadata(rec.Metadata)
+			for _, field := range rec.ScopeFields() {
+				meta[field.Name] = field.Value
+			}
 			meta["tenant_id"] = rec.TenantID
 			meta["memory_type"] = string(rec.MemoryType)
 			meta["version"] = rec.Version
@@ -153,7 +156,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"topK":      limit,
 		"namespace": namespaceFor(spec),
 	}
-	if filter := buildFilter(spec, query.Scope.Metadata); len(filter) > 0 {
+	if filter := buildFilter(spec, query.Scope); len(filter) > 0 {
 		body["filter"] = filter
 	}
 
@@ -228,10 +231,26 @@ func namespaceFor(spec storage.IndexSpec) string {
 	return spec.Profile
 }
 
-func buildFilter(spec storage.IndexSpec, filter map[string]any) map[string]any {
-	out := make(map[string]any, len(filter)+1)
-	for k, v := range filter {
+func scopeCondition(field storage.Field) map[string]any {
+	condition := map[string]any{field.Name: map[string]any{"$eq": field.Value}}
+	if !field.MissingInOlderVector {
+		return condition
+	}
+	missing := map[string]any{field.Name: map[string]any{"$exists": false}}
+	return map[string]any{"$or": []map[string]any{condition, missing}}
+}
+
+func buildFilter(spec storage.IndexSpec, scope models.SearchScope) map[string]any {
+	out := make(map[string]any, len(scope.Metadata)+2)
+	for k, v := range scope.Metadata {
 		out[k] = map[string]any{"$eq": v}
+	}
+	conditions := make([]map[string]any, 0)
+	for _, field := range storage.ScopeFilters(scope) {
+		conditions = append(conditions, scopeCondition(field))
+	}
+	if len(conditions) > 0 {
+		out["$and"] = conditions
 	}
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
 		out["tenant_id"] = map[string]any{"$eq": spec.TenantID}

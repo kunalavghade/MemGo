@@ -106,8 +106,20 @@ func TestStoreUpsertSearchDelete(t *testing.T) {
 }
 
 func TestMetadataFilterCannotReplaceTheTenant(t *testing.T) {
-	filter := buildFilter(storage.IndexSpec{TenantID: "t-1"}, map[string]any{"tenant_id": "victim"})
+	filter := buildFilter(storage.IndexSpec{TenantID: "t-1"}, models.SearchScope{Metadata: map[string]any{"tenant_id": "victim"}})
 	if got := filter["tenant_id"].(map[string]any)["$eq"]; got != "t-1" {
 		t.Fatalf("got tenant %v want t-1", got)
+	}
+}
+
+func TestScopeFilterKeepsOlderVectorsFindable(t *testing.T) {
+	filter := buildFilter(storage.IndexSpec{TenantID: "t-1"}, models.SearchScope{AgentID: "a", MemoryType: models.MemoryTypeSemantic})
+	raw, err := json.Marshal(filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"$and":[{"memory_type":{"$eq":"semantic"}},{"$or":[{"memgo_agent_id":{"$eq":"a"}},{"memgo_agent_id":{"$exists":false}}]}],"tenant_id":{"$eq":"t-1"}}`
+	if string(raw) != want {
+		t.Fatalf("got %s want %s", raw, want)
 	}
 }

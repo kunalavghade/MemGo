@@ -25,6 +25,7 @@ const (
 	defaultDatabase = "default_database"
 	defaultBatchMax = 256
 	defaultTimeout  = 10 * time.Second
+	scopedMarker    = "memgo_scoped"
 )
 
 var validNamePart = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
@@ -139,6 +140,10 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 			ids[i] = rec.MemoryID
 			embeddings[i] = rec.Embedding
 			meta := storage.ScalarMetadata(rec.Metadata)
+			for _, field := range rec.ScopeFields() {
+				meta[field.Name] = field.Value
+			}
+			meta[scopedMarker] = true
 			meta["tenant_id"] = rec.TenantID
 			meta["memory_type"] = string(rec.MemoryType)
 			meta["version"] = rec.Version
@@ -200,7 +205,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"n_results":        limit,
 		"include":          []string{"distances"},
 	}
-	if where := buildWhereFilter(spec, query.Scope.Metadata); len(where) > 0 {
+	if where := buildWhereFilter(spec, query.Scope); len(where) > 0 {
 		payload["where"] = where
 	}
 
@@ -356,12 +361,24 @@ func distanceToScore(metric storage.DistanceMetric, distance float64) float64 {
 	}
 }
 
-func buildWhereFilter(spec storage.IndexSpec, filter map[string]any) map[string]any {
-	clauses := make([]map[string]any, 0, len(filter)+1)
+func scopeClause(field storage.Field) map[string]any {
+	clause := map[string]any{field.Name: field.Value}
+	if !field.MissingInOlderVector {
+		return clause
+	}
+	olderVector := map[string]any{scopedMarker: map[string]any{"$ne": true}}
+	return map[string]any{"$or": []map[string]any{clause, olderVector}}
+}
+
+func buildWhereFilter(spec storage.IndexSpec, scope models.SearchScope) map[string]any {
+	clauses := make([]map[string]any, 0, len(scope.Metadata)+1)
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
 		clauses = append(clauses, map[string]any{"tenant_id": spec.TenantID})
 	}
-	for k, v := range filter {
+	for _, field := range storage.ScopeFilters(scope) {
+		clauses = append(clauses, scopeClause(field))
+	}
+	for k, v := range scope.Metadata {
 		clauses = append(clauses, map[string]any{k: v})
 	}
 	if len(clauses) == 0 {

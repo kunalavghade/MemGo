@@ -3,6 +3,8 @@
 package chromadb
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"testing"
 
@@ -15,7 +17,7 @@ func TestIntegrationChromaDB(t *testing.T) {
 	if baseURL == "" {
 		t.Skip("CHROMADB_URL not set")
 	}
-	storagetest.RunVectorStore(t, func(t *testing.T) storage.VectorStore {
+	open := func(t *testing.T) storage.VectorStore {
 		store, err := New(Config{
 			BaseURL:  baseURL,
 			Tenant:   os.Getenv("CHROMADB_TENANT"),
@@ -26,5 +28,20 @@ func TestIntegrationChromaDB(t *testing.T) {
 			t.Fatalf("new chromadb store: %v", err)
 		}
 		return store
+	}
+	storagetest.RunVectorStore(t, storagetest.VectorDriver{
+		Open: open,
+		WriteOlderVector: func(ctx context.Context, store storage.VectorStore, spec storage.IndexSpec, record storage.VectorRecord) error {
+			chroma := store.(*Store)
+			collectionID, err := chroma.ensureCollectionID(ctx, spec)
+			if err != nil {
+				return err
+			}
+			return chroma.doJSON(ctx, http.MethodPost, chroma.collectionsPath()+"/"+collectionID+"/upsert", map[string]any{
+				"ids":        []string{record.MemoryID},
+				"embeddings": [][]float32{record.Embedding},
+				"metadatas":  []map[string]any{{"tenant_id": record.TenantID, "memory_type": record.MemoryType, "version": record.Version}},
+			}, nil)
+		},
 	})
 }
