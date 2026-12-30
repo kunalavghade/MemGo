@@ -17,7 +17,7 @@ MemGo keeps PostgreSQL (`history_events` + `memories`) as the single canonical s
 flowchart LR
     Client["Client / Agent"] --> Frontend["Frontend Service"]
     Frontend -->|"1. Atomic tx"| PG["PostgreSQL (memories + history_events)"]
-    Frontend -->|"2. Schedule"| Matching["Matching Service (sync match or task_queues)"]
+    Frontend -->|"2. Schedule"| Matching["Matching Service (task_queues + worker wake-up)"]
     Matching --> Worker["Indexer Worker"]
     Worker -->|"3. UpsertBatch (idempotent)"| Stores["Target Profile Stores (Vector / Lexical / Graph)"]
     Worker -->|"4. Advance cursor"| CP["projection_checkpoints"]

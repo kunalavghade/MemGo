@@ -74,47 +74,25 @@ func (r *ConflictResolver) HandleTask(ctx context.Context, task models.Task) err
 		return nil
 	}
 
-	event, err := r.deps.History.Append(ctx, history.AppendRequest{
-		MemoryID:        existing.ID,
-		TenantID:        existing.TenantID,
-		EventType:       models.EventMemoryUpdated,
-		ExpectedVersion: existing.Version,
-		Payload: map[string]any{
-			"memory_type": existing.MemoryType,
-			"content":     decision.Content,
-			"reason":      "conflict_" + decision.Action,
-			"source_task": task.ID,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("appending resolved memory %s: %w", existing.ID, err)
-	}
-
 	updated := existing
 	updated.Content = decision.Content
-	updated.Version = event.Version
-	updated.LastEventID = event.EventID
 	updated.UpdatedAt = r.now()
-
-	if _, err := r.deps.Metadata.Update(ctx, updated); err != nil {
-		return fmt.Errorf("updating resolved memory %s: %w", updated.ID, err)
-	}
-	if r.deps.Matching != nil {
-		_, err := r.deps.Matching.Enqueue(ctx, models.Task{
-			ID:        hashUUID(fmt.Sprintf("conflict-idx:%s:%d", updated.ID, event.EventID)),
-			QueueName: models.QueueIndexing,
+	_, err = commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
+		Changes: []history.ChangeRequest{{
+			EventType:       models.EventMemoryUpdated,
+			Memory:          updated,
+			ExpectedVersion: existing.Version,
 			Payload: map[string]any{
-				"tenant_id":   updated.TenantID,
-				"memory_id":   updated.ID,
-				"memory_type": updated.MemoryType,
-				"event_type":  event.EventType,
-				"version":     updated.Version,
-				"event_id":    event.EventID,
+				"memory_type": existing.MemoryType,
+				"content":     decision.Content,
+				"reason":      "conflict_" + decision.Action,
+				"source_task": task.ID,
 			},
-		})
-		if err != nil {
-			return fmt.Errorf("enqueueing index task for resolved memory %s: %w", updated.ID, err)
-		}
+		}},
+		CompletesTaskID: task.ID,
+	})
+	if err != nil {
+		return fmt.Errorf("saving resolved memory %s: %w", existing.ID, err)
 	}
 	return nil
 }

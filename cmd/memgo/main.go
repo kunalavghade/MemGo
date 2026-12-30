@@ -86,7 +86,7 @@ func run(args []string, logger *slog.Logger) error {
 	defer deps.closeFn()
 
 	historySvc := history.NewService(deps.events)
-	matchingSvc := matching.NewService(deps.tasks)
+	matchingSvc := matching.NewService(deps.tasks, matching.WithTaskLease(cfg.TaskLease))
 
 	vectorPool := storage.NewPool(storage.DefaultRegistry(), deps.vector)
 	var router *storage.Router

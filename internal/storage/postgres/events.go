@@ -9,8 +9,12 @@ import (
 )
 
 func (s *Store) LatestVersion(ctx context.Context, tenantID string, memoryID string) (int64, error) {
+	return latestVersion(ctx, s.pool, tenantID, memoryID)
+}
+
+func latestVersion(ctx context.Context, q querier, tenantID string, memoryID string) (int64, error) {
 	var latest int64
-	err := s.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT COALESCE(MAX(version), 0)
 		FROM history_events
 		WHERE tenant_id = $1 AND memory_id = $2
@@ -22,12 +26,16 @@ func (s *Store) LatestVersion(ctx context.Context, tenantID string, memoryID str
 }
 
 func (s *Store) Append(ctx context.Context, event models.HistoryEvent) (models.HistoryEvent, error) {
+	return insertEvent(ctx, s.pool, event)
+}
+
+func insertEvent(ctx context.Context, q querier, event models.HistoryEvent) (models.HistoryEvent, error) {
 	payloadJSON, err := marshalMap(event.Payload)
 	if err != nil {
 		return models.HistoryEvent{}, fmt.Errorf("encoding payload for memory %s: %w", event.MemoryID, err)
 	}
 
-	err = s.pool.QueryRow(ctx, `
+	err = q.QueryRow(ctx, `
 		INSERT INTO history_events (memory_id, tenant_id, event_type, version, payload, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING event_id

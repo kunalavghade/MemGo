@@ -12,6 +12,7 @@ var (
 	ErrUnsupportedDriver = errors.New("unsupported driver")
 	ErrQueueEmpty        = errors.New("queue empty")
 	ErrNonRetryable      = errors.New("non-retryable error")
+	ErrTaskLost          = errors.New("task no longer held by this worker")
 )
 
 type MemoryType string
@@ -94,6 +95,19 @@ type Task struct {
 	RetryCount  int            `json:"retry_count"`
 	AvailableAt time.Time      `json:"available_at"`
 	CreatedAt   time.Time      `json:"created_at"`
+}
+
+func (t Task) WithDefaults(now time.Time) Task {
+	if t.Status == "" {
+		t.Status = TaskStatusPending
+	}
+	if t.CreatedAt.IsZero() {
+		t.CreatedAt = now
+	}
+	if t.AvailableAt.IsZero() {
+		t.AvailableAt = t.CreatedAt
+	}
+	return t
 }
 
 type Edge struct {

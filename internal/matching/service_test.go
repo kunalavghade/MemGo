@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"testing"
 	"time"
 
@@ -13,62 +12,84 @@ import (
 	"github.com/kunalavghade/MemGo/internal/storage/memory"
 )
 
-func TestServiceSyncMatch(t *testing.T) {
-	store := memory.NewStore()
-	svc := matching.NewService(store)
+type idleStore struct {
+	*memory.Store
+	idle chan struct{}
+}
 
-	pollDone := make(chan models.Task, 1)
-	pollErr := make(chan error, 1)
+func (s *idleStore) ClaimNext(ctx context.Context, queueName string, lease time.Duration) (models.Task, error) {
+	task, err := s.Store.ClaimNext(ctx, queueName, lease)
+	if errors.Is(err, models.ErrQueueEmpty) {
+		s.idle <- struct{}{}
+	}
+	return task, err
+}
+
+func TestServiceEnqueueWakesWaitingPoller(t *testing.T) {
+	store := &idleStore{Store: memory.NewStore(), idle: make(chan struct{}, 10)}
+	svc := matching.NewService(store)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
+	type pollResult struct {
+		task models.Task
+		err  error
+	}
+	polled := make(chan pollResult, 1)
 	go func() {
 		task, err := svc.Poll(ctx, models.QueueIndexing)
-		if err != nil {
-			pollErr <- err
-			return
-		}
-		pollDone <- task
+		polled <- pollResult{task, err}
 	}()
+	<-store.idle
 
-	for svc.WaiterCount(models.QueueIndexing) == 0 {
-		if ctx.Err() != nil {
-			t.Fatalf("timed out waiting for poller registration")
-		}
-		runtime.Gosched()
-	}
-
-	var (
-		matched bool
-		wantID  string
-	)
-	for attempt := 0; attempt < 50 && !matched; attempt++ {
-		wantID = fmt.Sprintf("task-sync-%d", attempt)
-		ok, err := svc.Enqueue(ctx, models.Task{
-			ID:        wantID,
-			QueueName: models.QueueIndexing,
-		})
-		if err != nil {
-			t.Fatalf("enqueue failed: %v", err)
-		}
-		matched = ok
-		if !matched {
-			runtime.Gosched()
-		}
+	matched, err := svc.Enqueue(ctx, models.Task{ID: "task-sync", QueueName: models.QueueIndexing})
+	if err != nil {
+		t.Fatalf("enqueue failed: %v", err)
 	}
 	if !matched {
-		t.Fatalf("expected synchronous handoff")
+		t.Fatalf("expected the waiting poller to be woken")
+	}
+	got := <-polled
+	if got.err != nil || got.task.ID != "task-sync" {
+		t.Fatalf("got task %q err=%v want task-sync", got.task.ID, got.err)
+	}
+}
+
+func TestServiceConcurrentPollersReceiveEveryTask(t *testing.T) {
+	const pollers, tasks = 8, 400
+	svc := matching.NewService(memory.NewStore())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	received := make(chan string, tasks)
+	for range pollers {
+		go func() {
+			for {
+				task, err := svc.Poll(ctx, models.QueueIndexing)
+				if err != nil {
+					return
+				}
+				received <- task.ID
+			}
+		}()
+	}
+	for i := range tasks {
+		if _, err := svc.Enqueue(ctx, models.Task{ID: fmt.Sprintf("task-%d", i), QueueName: models.QueueIndexing}); err != nil {
+			t.Fatalf("enqueue failed: %v", err)
+		}
 	}
 
-	select {
-	case task := <-pollDone:
-		if task.ID != wantID {
-			t.Fatalf("got task %q want %q", task.ID, wantID)
+	seen := make(map[string]struct{}, tasks)
+	for len(seen) < tasks {
+		select {
+		case id := <-received:
+			if _, dup := seen[id]; dup {
+				t.Fatalf("task %s delivered twice", id)
+			}
+			seen[id] = struct{}{}
+		case <-ctx.Done():
+			t.Fatalf("got %d tasks want %d", len(seen), tasks)
 		}
-	case err := <-pollErr:
-		t.Fatalf("poll failed: %v", err)
-	case <-ctx.Done():
-		t.Fatalf("timed out waiting for polled task")
 	}
 }
 
@@ -108,25 +129,59 @@ func TestServicePollCanceled(t *testing.T) {
 	}
 }
 
-func TestServiceRequeuePersistsSyncMatchedTask(t *testing.T) {
-	store := memory.NewStore()
-	svc := matching.NewService(store)
+func TestServiceRequeueReturnsHeldTask(t *testing.T) {
+	svc := matching.NewService(memory.NewStore())
 	ctx := context.Background()
-
-	task := models.Task{
-		ID:        "task-sync-retry",
-		QueueName: models.QueueIndexing,
-		Payload:   map[string]any{"memory_id": "m-1"},
+	if _, err := svc.Enqueue(ctx, models.Task{ID: "task-retry", QueueName: models.QueueIndexing}); err != nil {
+		t.Fatalf("enqueue failed: %v", err)
 	}
-	if err := svc.Requeue(ctx, task, 1, time.Now().UTC().Add(-time.Second)); err != nil {
+	held, err := svc.Poll(ctx, models.QueueIndexing)
+	if err != nil {
+		t.Fatalf("poll failed: %v", err)
+	}
+	if err := svc.Requeue(ctx, held, 1, time.Now().UTC().Add(-time.Second)); err != nil {
 		t.Fatalf("requeue failed: %v", err)
 	}
 
 	claimed, err := svc.Poll(ctx, models.QueueIndexing)
+	if err != nil || claimed.ID != held.ID || claimed.RetryCount != 1 {
+		t.Fatalf("got task %+v err=%v want id=%s retry_count=1", claimed, err, held.ID)
+	}
+}
+
+func TestServiceReclaimsTaskFromDeadWorker(t *testing.T) {
+	svc := matching.NewService(memory.NewStore(), matching.WithTaskLease(time.Nanosecond))
+	ctx := context.Background()
+	const maxRetries = 1
+	if _, err := svc.Enqueue(ctx, models.Task{ID: "abandoned", QueueName: models.QueueIndexing}); err != nil {
+		t.Fatalf("enqueue failed: %v", err)
+	}
+	dead, err := svc.Poll(ctx, models.QueueIndexing)
 	if err != nil {
 		t.Fatalf("poll failed: %v", err)
 	}
-	if claimed.ID != task.ID || claimed.RetryCount != 1 {
-		t.Fatalf("got task %+v want id=%s retry_count=1", claimed, task.ID)
+
+	reclaimed, err := svc.ReclaimExpired(ctx, maxRetries)
+	if err != nil || len(reclaimed) != 1 || reclaimed[0].Status != models.TaskStatusPending {
+		t.Fatalf("got reclaimed %+v err=%v want one pending task", reclaimed, err)
+	}
+	retried, err := svc.Poll(ctx, models.QueueIndexing)
+	if err != nil || retried.ID != dead.ID || retried.RetryCount != 1 {
+		t.Fatalf("got task %+v err=%v want second attempt of %s", retried, err, dead.ID)
+	}
+
+	for name, call := range map[string]func() error{
+		"extend":  func() error { return svc.ExtendLease(ctx, dead) },
+		"fail":    func() error { return svc.Fail(ctx, dead) },
+		"requeue": func() error { return svc.Requeue(ctx, dead, 1, time.Now()) },
+	} {
+		if err := call(); !errors.Is(err, models.ErrTaskLost) {
+			t.Fatalf("%s by the dead worker: got %v want ErrTaskLost", name, err)
+		}
+	}
+
+	reclaimed, err = svc.ReclaimExpired(ctx, maxRetries)
+	if err != nil || len(reclaimed) != 1 || reclaimed[0].Status != models.TaskStatusFailed {
+		t.Fatalf("got reclaimed %+v err=%v want one failed task", reclaimed, err)
 	}
 }

@@ -88,8 +88,6 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 	if e.deps.Completer == nil {
 		return fmt.Errorf("extraction completer not configured: %w", models.ErrNonRetryable)
 	}
-	agentID, _ := task.Payload["agent_id"].(string)
-	namespace, _ := task.Payload["namespace"].(string)
 
 	raw, err := e.deps.Completer.Complete(ctx, []llmcpp.ChatMessage{
 		{Role: "system", Content: extractionSystemPrompt},
@@ -105,15 +103,15 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 	}
 
 	resolvedIDs := make([]string, len(facts))
+	req := history.CommitRequest{CompletesTaskID: task.ID}
 	for idx, fact := range facts {
-		memType := normalizeMemoryType(fact.MemoryType)
-		duplicateID, err := e.findDuplicate(ctx, tenantID, memType, fact.Content)
+		duplicateID, err := e.findDuplicate(ctx, tenantID, normalizeMemoryType(fact.MemoryType), fact.Content)
 		if err != nil {
 			return fmt.Errorf("checking duplicate for extracted fact %d: %w", idx, err)
 		}
 		if duplicateID != "" && e.deps.Matching != nil {
 			resolvedIDs[idx] = duplicateID
-			_, err := e.deps.Matching.Enqueue(ctx, models.Task{
+			req.Tasks = append(req.Tasks, models.Task{
 				ID:        hashUUID(fmt.Sprintf("conflict:%s:%d", task.ID, idx)),
 				QueueName: models.QueueConflict,
 				Payload: map[string]any{
@@ -122,95 +120,79 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 					"candidate_content": fact.Content,
 				},
 			})
-			if err != nil {
-				return fmt.Errorf("enqueueing conflict task for duplicate memory %s: %w", duplicateID, err)
-			}
 			continue
 		}
-
-		memoryID := deterministicMemoryID(task.ID, idx)
-		resolvedIDs[idx] = memoryID
-		event, err := e.deps.History.Append(ctx, history.AppendRequest{
-			MemoryID:        memoryID,
-			TenantID:        tenantID,
-			EventType:       models.EventMemoryCreated,
-			ExpectedVersion: 0,
-			Payload: map[string]any{
-				"memory_type": fact.MemoryType,
-				"content":     fact.Content,
-				"source_task": task.ID,
-			},
-		})
-		if err != nil {
-			if errors.Is(err, models.ErrConflict) {
-				continue
-			}
-			return fmt.Errorf("appending extracted memory %s: %w", memoryID, err)
-		}
-
-		now := e.now()
-		mem := models.Memory{
-			ID:          memoryID,
-			TenantID:    tenantID,
-			AgentID:     agentID,
-			Namespace:   namespace,
-			MemoryType:  normalizeMemoryType(fact.MemoryType),
-			Content:     fact.Content,
-			Importance:  clampUnit(fact.Importance),
-			Confidence:  1.0,
-			Version:     event.Version,
-			LastEventID: event.EventID,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		}
-		if _, err := e.deps.Metadata.Create(ctx, mem); err != nil {
-			return fmt.Errorf("creating extracted memory %s: %w", memoryID, err)
-		}
-		if e.deps.Matching != nil {
-			_, err := e.deps.Matching.Enqueue(ctx, models.Task{
-				ID:        deterministicTaskID(task.ID, idx),
-				QueueName: models.QueueIndexing,
-				Payload: map[string]any{
-					"tenant_id":   mem.TenantID,
-					"memory_id":   mem.ID,
-					"memory_type": mem.MemoryType,
-					"event_type":  event.EventType,
-					"version":     mem.Version,
-					"event_id":    event.EventID,
-				},
-			})
-			if err != nil {
-				return fmt.Errorf("enqueueing index task for extracted memory %s: %w", memoryID, err)
-			}
-		}
+		resolvedIDs[idx] = deterministicMemoryID(task.ID, idx)
+		req.Changes = append(req.Changes, e.createRequest(task, resolvedIDs[idx], fact))
 	}
 
-	if e.deps.Graph != nil && len(relations) > 0 {
-		edges := make([]models.Edge, 0, len(relations))
-		for _, rel := range relations {
-			if rel.FromIndex < 0 || rel.FromIndex >= len(resolvedIDs) || rel.ToIndex < 0 || rel.ToIndex >= len(resolvedIDs) {
-				continue
-			}
-			if rel.FromIndex == rel.ToIndex {
-				continue
-			}
-			srcID := resolvedIDs[rel.FromIndex]
-			dstID := resolvedIDs[rel.ToIndex]
-			relType := strings.ToUpper(strings.TrimSpace(rel.RelationType))
-			if srcID == "" || dstID == "" || !validRelationPattern.MatchString(relType) {
-				continue
-			}
-			edges = append(edges, models.Edge{
-				MemoryID:        srcID,
-				RelatedMemoryID: dstID,
-				RelationType:    relType,
-			})
+	if err := e.linkFacts(ctx, tenantID, resolvedIDs, relations); err != nil {
+		return err
+	}
+	_, err = commitChanges(ctx, e.deps.History, e.deps.Matching, req)
+	if errors.Is(err, models.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("saving extracted facts for task %s: %w", task.ID, err)
+	}
+	return nil
+}
+
+func (e *Extractor) createRequest(task models.Task, memoryID string, fact extractedFact) history.ChangeRequest {
+	tenantID, _ := task.Payload["tenant_id"].(string)
+	agentID, _ := task.Payload["agent_id"].(string)
+	namespace, _ := task.Payload["namespace"].(string)
+	now := e.now()
+	return history.ChangeRequest{
+		EventType: models.EventMemoryCreated,
+		Memory: models.Memory{
+			ID:         memoryID,
+			TenantID:   tenantID,
+			AgentID:    agentID,
+			Namespace:  namespace,
+			MemoryType: normalizeMemoryType(fact.MemoryType),
+			Content:    fact.Content,
+			Importance: clampUnit(fact.Importance),
+			Confidence: 1.0,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		},
+		Payload: map[string]any{
+			"memory_type": fact.MemoryType,
+			"content":     fact.Content,
+			"source_task": task.ID,
+		},
+	}
+}
+
+func (e *Extractor) linkFacts(ctx context.Context, tenantID string, memoryIDs []string, relations []extractedRelation) error {
+	if e.deps.Graph == nil {
+		return nil
+	}
+	edges := make([]models.Edge, 0, len(relations))
+	for _, rel := range relations {
+		if rel.FromIndex < 0 || rel.FromIndex >= len(memoryIDs) || rel.ToIndex < 0 || rel.ToIndex >= len(memoryIDs) {
+			continue
 		}
-		if len(edges) > 0 {
-			if err := e.deps.Graph.UpsertEdges(ctx, tenantID, edges); err != nil {
-				return fmt.Errorf("upserting extracted edges: %w", err)
-			}
+		if rel.FromIndex == rel.ToIndex {
+			continue
 		}
+		relType := strings.ToUpper(strings.TrimSpace(rel.RelationType))
+		if !validRelationPattern.MatchString(relType) {
+			continue
+		}
+		edges = append(edges, models.Edge{
+			MemoryID:        memoryIDs[rel.FromIndex],
+			RelatedMemoryID: memoryIDs[rel.ToIndex],
+			RelationType:    relType,
+		})
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+	if err := e.deps.Graph.UpsertEdges(ctx, tenantID, edges); err != nil {
+		return fmt.Errorf("upserting extracted edges: %w", err)
 	}
 	return nil
 }
@@ -345,10 +327,6 @@ func clampUnit(v float64) float64 {
 
 func deterministicMemoryID(taskID string, index int) string {
 	return hashUUID(fmt.Sprintf("mem:%s:%d", taskID, index))
-}
-
-func deterministicTaskID(taskID string, index int) string {
-	return hashUUID(fmt.Sprintf("idx:%s:%d", taskID, index))
 }
 
 func hashUUID(seed string) string {

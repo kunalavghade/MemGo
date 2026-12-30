@@ -11,6 +11,11 @@ import (
 	"github.com/kunalavghade/MemGo/internal/models"
 )
 
+const (
+	ackTimeout             = 5 * time.Second
+	leaseRenewalsPerPeriod = 3
+)
+
 type Handler func(ctx context.Context, task models.Task) error
 
 type Options struct {
@@ -70,6 +75,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		}(queueName, handler)
 	}
 
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.reclaimLoop(ctx)
+	}()
+
 	<-ctx.Done()
 	wg.Wait()
 	return nil
@@ -99,10 +110,12 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 			continue
 		}
 
+		taskCtx, release := r.holdLease(ctx, task)
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			_ = r.matching.Requeue(context.Background(), task, task.RetryCount, time.Now().UTC())
+			release()
+			r.requeue(ctx, task, task.RetryCount, time.Now().UTC())
 			return
 		}
 
@@ -110,35 +123,109 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 		go func(t models.Task) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			r.execute(ctx, t, handler)
+			defer release()
+			r.execute(ctx, taskCtx, t, handler)
 		}(task)
 	}
 }
 
-func (r *Runner) execute(ctx context.Context, task models.Task, handler Handler) {
-	err := handler(ctx, task)
+func (r *Runner) execute(ctx context.Context, taskCtx context.Context, task models.Task, handler Handler) {
+	err := handler(taskCtx, task)
 	if err == nil {
-		ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if completeErr := r.matching.Complete(ackCtx, task.ID); completeErr != nil {
-			r.opts.Logger.Error("complete task failed", "task_id", task.ID, "queue", task.QueueName, "error", completeErr)
-		}
+		r.complete(ctx, task)
 		return
 	}
-
-	canRetry := !errors.Is(err, models.ErrNonRetryable) && task.RetryCount < r.opts.MaxRetries
-	if !canRetry {
-		r.opts.Logger.Error("task failed permanently", "task_id", task.ID, "queue", task.QueueName, "retries", task.RetryCount, "error", err)
+	if ctx.Err() != nil {
+		r.requeue(ctx, task, task.RetryCount, time.Now().UTC())
+		return
+	}
+	if errors.Is(err, models.ErrNonRetryable) || task.RetryCount >= r.opts.MaxRetries {
+		r.fail(ctx, task, err)
 		return
 	}
 
 	nextRetry := task.RetryCount + 1
 	delay := r.opts.BaseBackoff * time.Duration(1<<(nextRetry-1))
-	availableAt := time.Now().UTC().Add(delay)
-	requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	r.requeue(ctx, task, nextRetry, time.Now().UTC().Add(delay))
+}
+
+func (r *Runner) complete(ctx context.Context, task models.Task) {
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackTimeout)
 	defer cancel()
-	if requeueErr := r.matching.Requeue(requeueCtx, task, nextRetry, availableAt); requeueErr != nil {
-		r.opts.Logger.Error("requeue task failed", "task_id", task.ID, "queue", task.QueueName, "error", requeueErr)
+	if err := r.matching.Complete(ackCtx, task.ID); err != nil {
+		r.opts.Logger.Error("complete task failed", "task_id", task.ID, "queue", task.QueueName, "error", err)
+	}
+}
+
+func (r *Runner) fail(ctx context.Context, task models.Task, cause error) {
+	r.opts.Logger.Error("task failed permanently", "task_id", task.ID, "queue", task.QueueName, "retries", task.RetryCount, "error", cause)
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackTimeout)
+	defer cancel()
+	r.logAckError("fail task failed", task, r.matching.Fail(ackCtx, task))
+}
+
+func (r *Runner) requeue(ctx context.Context, task models.Task, retryCount int, availableAt time.Time) {
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackTimeout)
+	defer cancel()
+	r.logAckError("requeue task failed", task, r.matching.Requeue(ackCtx, task, retryCount, availableAt))
+}
+
+func (r *Runner) logAckError(message string, task models.Task, err error) {
+	if err == nil {
+		return
+	}
+	if errors.Is(err, models.ErrTaskLost) {
+		r.opts.Logger.Warn("task already finished or taken over", "task_id", task.ID, "queue", task.QueueName)
+		return
+	}
+	r.opts.Logger.Error(message, "task_id", task.ID, "queue", task.QueueName, "error", err)
+}
+
+func (r *Runner) holdLease(ctx context.Context, task models.Task) (context.Context, context.CancelFunc) {
+	taskCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		interval := r.matching.TaskLease() / leaseRenewalsPerPeriod
+		for sleepWithContext(taskCtx, interval) {
+			err := r.extendLease(taskCtx, task, interval)
+			if errors.Is(err, models.ErrTaskLost) {
+				cancel()
+				return
+			}
+			if err != nil && taskCtx.Err() == nil {
+				r.opts.Logger.Warn("extend task lease failed", "task_id", task.ID, "queue", task.QueueName, "error", err)
+			}
+		}
+	}()
+	return taskCtx, cancel
+}
+
+func (r *Runner) extendLease(ctx context.Context, task models.Task, timeout time.Duration) error {
+	extendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.matching.ExtendLease(extendCtx, task)
+}
+
+func (r *Runner) reclaimLoop(ctx context.Context) {
+	for {
+		r.reclaimExpired(ctx)
+		if !sleepWithContext(ctx, r.matching.TaskLease()/leaseRenewalsPerPeriod) {
+			return
+		}
+	}
+}
+
+func (r *Runner) reclaimExpired(ctx context.Context) {
+	reclaimCtx, cancel := context.WithTimeout(ctx, ackTimeout)
+	defer cancel()
+	reclaimed, err := r.matching.ReclaimExpired(reclaimCtx, r.opts.MaxRetries)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.opts.Logger.Error("reclaim expired tasks failed", "error", err)
+		}
+		return
+	}
+	for _, task := range reclaimed {
+		r.opts.Logger.Warn("reclaimed task from dead worker", "task_id", task.ID, "queue", task.QueueName, "status", task.Status, "retries", task.RetryCount)
 	}
 }
 

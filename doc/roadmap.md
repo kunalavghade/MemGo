@@ -76,7 +76,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
 ### Phase 2: Temporal-Like Task Routing (Matching)
 - [x] Build the **Matching** service logic over Postgres.
 - [x] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
-- [x] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
+- [x] Support "Synchronous Matching": save every task first, then instantly wake a worker that is already polling.
 
 ### Phase 3: Parallel Memory Extraction (Workers)
 - [x] Build the worker execution logic.
