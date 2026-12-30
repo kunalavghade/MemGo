@@ -211,12 +211,7 @@ func (s *Server) searchLexical(ctx context.Context, req searchRequest) ([]models
 func (s *Server) resolveVectorStore(req searchRequest) (storage.VectorStore, storage.IndexSpec) {
 	spec := storage.IndexSpec{TenantID: req.TenantID}
 	if s.deps.Router != nil {
-		profile := s.deps.Router.Resolve(req.TenantID, req.MemoryType)
-		spec.Profile = profile.Name
-		spec.ModelID = profile.Vector.EmbeddingModel
-		spec.Dimensions = profile.Vector.Dimensions
-		spec.Metric = profile.Vector.Metric
-		spec.Isolation = profile.Isolation
+		spec = s.deps.Router.Resolve(req.TenantID, req.MemoryType).IndexSpec(req.TenantID)
 	}
 	if s.deps.VectorPool != nil && spec.Profile != "" {
 		if pooled := s.deps.VectorPool.Vector(spec.Profile); pooled != nil {

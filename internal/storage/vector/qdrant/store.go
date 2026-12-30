@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -91,6 +92,7 @@ func (s *Store) Capabilities() storage.Capabilities {
 		SupportsNativeFilter: true,
 		SupportsBatchUpsert:  true,
 		SupportsQuantization: true,
+		NeedsDimensions:      true,
 		MaxBatchSize:         defaultBatchMax,
 		IsolationModes: []storage.IsolationMode{
 			storage.IsolationSharedFilter,
@@ -189,6 +191,9 @@ func (s *Store) DeleteBatch(ctx context.Context, spec storage.IndexSpec, memoryI
 	if len(memoryIDs) == 0 {
 		return nil
 	}
+	if err := s.EnsureIndex(ctx, spec); err != nil {
+		return err
+	}
 	path := "/collections/" + url.PathEscape(collectionName(spec)) + "/points/delete?wait=true"
 	for start := 0; start < len(memoryIDs); start += defaultBatchMax {
 		end := min(start+defaultBatchMax, len(memoryIDs))
@@ -246,7 +251,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		id := fmt.Sprint(pt.ID)
 		hits = append(hits, models.ScoredHit{
 			MemoryID: id,
-			Score:    pt.Score,
+			Score:    pointScore(spec.Metric, pt.Score),
 			Source:   "vector:" + DriverName,
 		})
 	}
@@ -340,19 +345,27 @@ func qdrantDistance(metric storage.DistanceMetric) string {
 	}
 }
 
+func pointScore(metric storage.DistanceMetric, score float64) float64 {
+	if metric == storage.MetricL2 {
+		return 1.0 / (1.0 + score)
+	}
+	return score
+}
+
+func fieldCondition(key string, value any) map[string]any {
+	if number, ok := value.(float64); ok && number != math.Trunc(number) {
+		return map[string]any{"key": key, "range": map[string]any{"gte": number, "lte": number}}
+	}
+	return map[string]any{"key": key, "match": map[string]any{"value": value}}
+}
+
 func buildFilter(spec storage.IndexSpec, filter map[string]any) map[string]any {
 	must := make([]map[string]any, 0, len(filter)+1)
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
-		must = append(must, map[string]any{
-			"key":   "tenant_id",
-			"match": map[string]any{"value": spec.TenantID},
-		})
+		must = append(must, fieldCondition("tenant_id", spec.TenantID))
 	}
 	for k, v := range filter {
-		must = append(must, map[string]any{
-			"key":   k,
-			"match": map[string]any{"value": v},
-		})
+		must = append(must, fieldCondition(k, v))
 	}
 	if len(must) == 0 {
 		return nil

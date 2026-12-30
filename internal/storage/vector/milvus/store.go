@@ -85,6 +85,7 @@ func (s *Store) Capabilities() storage.Capabilities {
 		SupportsNativeFilter: true,
 		SupportsBatchUpsert:  true,
 		SupportsQuantization: true,
+		NeedsDimensions:      true,
 		MaxBatchSize:         defaultBatchMax,
 		IsolationModes: []storage.IsolationMode{
 			storage.IsolationSharedFilter,
@@ -190,6 +191,9 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 func (s *Store) DeleteBatch(ctx context.Context, spec storage.IndexSpec, memoryIDs []string) error {
 	if len(memoryIDs) == 0 {
 		return nil
+	}
+	if err := s.EnsureIndex(ctx, spec); err != nil {
+		return err
 	}
 	name := collectionName(spec)
 	for start := 0; start < len(memoryIDs); start += defaultBatchMax {

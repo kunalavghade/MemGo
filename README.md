@@ -221,7 +221,7 @@ results, _ := client.Search(ctx, sdk.SearchRequest{
 | [doc/api.md](doc/api.md) | Every HTTP endpoint, `curl` examples, Go SDK snippet, and complete env var reference |
 | [doc/security.md](doc/security.md) | API keys, OIDC tokens, roles, TLS, quotas and PII masking |
 | [doc/observability.md](doc/observability.md) | Metrics, traces, Grafana and queue-based scaling |
-| [doc/testing.md](doc/testing.md) | Unit tests, benchmarks, live Postgres/ChromaDB/Qdrant/Neo4j smoke tests, `make run-full` |
+| [doc/testing.md](doc/testing.md) | Unit tests, benchmarks, live tests for Postgres and every local database, `make run-full` |
 | [doc/docker.md](doc/docker.md) | Complete Docker Compose profiles, `llamacpp`/`ollama` auto-pull, auth, and standalone builds |
 | [doc/roadmap.md](doc/roadmap.md) | High-level roadmap, schema overview, and deployment summary |
 

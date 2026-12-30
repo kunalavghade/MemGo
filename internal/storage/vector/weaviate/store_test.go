@@ -58,7 +58,7 @@ func TestStoreLifecycle(t *testing.T) {
 				"data": map[string]any{
 					"Get": map[string]any{
 						"MemGoMemory": []map[string]any{
-							{"memory_id": "mem-1", "_additional": map[string]float64{"certainty": 0.93}},
+							{"memory_id": "mem-1", "_additional": map[string]float64{"distance": 0.25}},
 						},
 					},
 				},
@@ -97,7 +97,7 @@ func TestStoreLifecycle(t *testing.T) {
 	}
 
 	hits, err := store.Search(ctx, spec, storage.VectorQuery{Embedding: []float32{0.3, 0.7}, Limit: 2})
-	if err != nil || len(hits) != 1 || hits[0].MemoryID != "mem-1" || hits[0].Source != "vector:weaviate" {
+	if err != nil || len(hits) != 1 || hits[0].MemoryID != "mem-1" || hits[0].Score != 0.75 || hits[0].Source != "vector:weaviate" {
 		t.Fatalf("unexpected hits: %+v err=%v", hits, err)
 	}
 	if err := store.DeleteBatch(ctx, spec, []string{"mem-1"}); err != nil {

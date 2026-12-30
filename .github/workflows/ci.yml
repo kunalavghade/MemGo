@@ -47,6 +47,27 @@ jobs:
           go build -o /tmp/memgo ./cmd/memgo
           go build -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate -o /tmp/memgo-all ./cmd/memgo
 
+  databases:
+    name: database (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [chromadb, qdrant, weaviate, milvus, neo4j]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: Start database
+        run: make smoke-up DB=${{ matrix.database }}
+      - name: Test driver
+        run: make test-smoke DB=${{ matrix.database }}
+      - name: Show database log
+        if: failure()
+        run: docker compose -p memgo-smoke -f deployments/docker/docker-compose.smoke.yml logs --tail 200
+
   lint:
     runs-on: ubuntu-latest
     steps:

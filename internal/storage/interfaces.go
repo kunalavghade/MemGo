@@ -27,6 +27,7 @@ type Capabilities struct {
 	SupportsNativeFilter bool
 	SupportsBatchUpsert  bool
 	SupportsQuantization bool
+	NeedsDimensions      bool
 	MaxBatchSize         int
 	IsolationModes       []IsolationMode
 	DistanceMetrics      []DistanceMetric

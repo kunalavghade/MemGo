@@ -15,7 +15,7 @@ Every MemGo workflow — unit tests, live databases, local LLM inference, benchm
 | Start MemGo + Postgres + optional profile | `POSTGRES_PORT=5433 PROFILE=<name> make compose-profile` |
 | Stop all Compose containers | `make compose-down` |
 | Live Postgres + `pgvector` integration tests | `DATABASE_URL=... make test-integration` |
-| Live ChromaDB / Qdrant / Neo4j smoke tests | `make smoke-up && make test-smoke && make smoke-down` |
+| Live ChromaDB / Qdrant / Weaviate / Milvus / Neo4j tests | `make smoke-up && make test-smoke && make smoke-down` |
 | Run 10-step HTTP E2E check | `make e2e` |
 | Run concurrent HTTP benchmark | `make e2e-bench` |
 | Run multi-tenant agent simulation | `make simulate` |
@@ -148,17 +148,19 @@ DATABASE_URL="postgres://memgo:memgo_dev_password@localhost:5433/memgo?sslmode=d
 make compose-down
 ```
 
-### ChromaDB, Qdrant & Neo4j
+### ChromaDB, Qdrant, Weaviate, Milvus & Neo4j
 
-Starts the smoke overlay (`deployments/docker/docker-compose.smoke.yml`), waits for Neo4j HTTP on `7474`, runs all smoke tests with `-race`, and tears down:
+CI runs these on every pull request, one job per database. To run one locally, name it with `DB`; without `DB` all five start, which downloads about 1.1 GB:
 
 ```bash
-make smoke-up
-make test-smoke
+make smoke-up DB=qdrant
+make test-smoke DB=qdrant
 make smoke-down
 ```
 
-`Milvus` runs automatically if `MILVUS_URL` is exported (skipped otherwise).
+`make smoke-down` also deletes the test data. Image versions are pinned in `deployments/docker/docker-compose.smoke.yml`.
+
+Every vector driver must pass the same checks in `internal/storage/storagetest`: ranking and scores for each distance, metadata filters, updates, deletes, large batches and tenant separation. Pinecone has no local server, so it is only tested against a fake one.
 
 ---
 

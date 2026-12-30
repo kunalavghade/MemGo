@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/kunalavghade/MemGo/internal/models"
 	"github.com/kunalavghade/MemGo/internal/storage"
 )
+
+const sizeProbe = "size"
 
 type Embedder interface {
 	ModelID() string
@@ -42,7 +45,8 @@ type ProjectorDeps struct {
 }
 
 type Projector struct {
-	deps ProjectorDeps
+	deps         ProjectorDeps
+	measuredSize atomic.Int64
 }
 
 func NewProjector(deps ProjectorDeps) *Projector {
@@ -202,7 +206,7 @@ func (p *Projector) deleteFromIndexes(ctx context.Context, profile storage.Profi
 		}
 	}
 	if vector := p.vectorStore(profile.Name); vector != nil {
-		if err := vector.DeleteBatch(ctx, p.indexSpec(profile, tenantID), []string{memoryID}); err != nil {
+		if err := p.deleteVector(ctx, vector, p.indexSpec(profile, tenantID), memoryID); err != nil {
 			return fmt.Errorf("deleting vector memory %s: %w", memoryID, err)
 		}
 	}
@@ -241,28 +245,43 @@ func (p *Projector) resolveProfile(tenantID string, memoryType models.MemoryType
 }
 
 func (p *Projector) indexSpec(profile storage.Profile, tenantID string) storage.IndexSpec {
-	modelID := profile.Vector.EmbeddingModel
-	dims := profile.Vector.Dimensions
-	if p.deps.Embedder != nil {
-		if modelID == "" {
-			modelID = p.deps.Embedder.ModelID()
+	return vectorIndexSpec(p.deps.Embedder, profile, tenantID)
+}
+
+func vectorIndexSpec(embedder Embedder, profile storage.Profile, tenantID string) storage.IndexSpec {
+	if embedder != nil {
+		profile = profile.WithVectorDefaults(embedder.ModelID(), embedder.Dimensions())
+	}
+	return profile.IndexSpec(tenantID)
+}
+
+func (p *Projector) deleteVector(ctx context.Context, store storage.VectorStore, spec storage.IndexSpec, memoryID string) error {
+	if spec.Dimensions <= 0 && store.Capabilities().NeedsDimensions {
+		if p.deps.Embedder == nil {
+			return nil
 		}
-		if dims <= 0 {
-			dims = p.deps.Embedder.Dimensions()
+		dimensions, err := p.embeddingSize(ctx)
+		if err != nil {
+			return err
 		}
+		spec.Dimensions = dimensions
 	}
-	metric := profile.Vector.Metric
-	if metric == "" {
-		metric = storage.MetricCosine
+	return store.DeleteBatch(ctx, spec, []string{memoryID})
+}
+
+func (p *Projector) embeddingSize(ctx context.Context) (int, error) {
+	if known := p.measuredSize.Load(); known > 0 {
+		return int(known), nil
 	}
-	return storage.IndexSpec{
-		Profile:    profile.Name,
-		TenantID:   tenantID,
-		ModelID:    modelID,
-		Dimensions: dims,
-		Metric:     metric,
-		Isolation:  profile.Isolation,
+	vectors, err := p.deps.Embedder.EmbedBatch(ctx, []string{sizeProbe})
+	if err != nil {
+		return 0, fmt.Errorf("measuring embedding size: %w", err)
 	}
+	if len(vectors) != 1 || len(vectors[0]) == 0 {
+		return 0, fmt.Errorf("embedder returned no vector for the size probe: %w", models.ErrInvalidInput)
+	}
+	p.measuredSize.Store(int64(len(vectors[0])))
+	return len(vectors[0]), nil
 }
 
 func readInt64(payload map[string]any, key string) int64 {

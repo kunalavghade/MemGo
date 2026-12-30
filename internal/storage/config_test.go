@@ -21,7 +21,7 @@ func TestParseRouterConfig(t *testing.T) {
 		]
 	}`)
 
-	router, profiles, err := ParseRouterConfig(raw)
+	router, profiles, err := ParseRouterConfig(raw, "nomic", 768)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestParseRouterConfig(t *testing.T) {
 
 func TestParseRouterConfigRejectsUnknownFields(t *testing.T) {
 	raw := []byte(`{"default_profile":"local-default","storage_profiles":[{"name":"local-default"}],"extra":true}`)
-	_, _, err := ParseRouterConfig(raw)
+	_, _, err := ParseRouterConfig(raw, "nomic", 768)
 	if !errors.Is(err, models.ErrInvalidInput) {
 		t.Fatalf("got error %v want ErrInvalidInput", err)
 	}
@@ -52,7 +52,7 @@ func TestLoadRouterFromFile(t *testing.T) {
 		t.Fatalf("write temp config: %v", err)
 	}
 
-	router, _, err := LoadRouterFromFile(path)
+	router, _, err := LoadRouterFromFile(path, "nomic", 768)
 	if err != nil {
 		t.Fatalf("load router from file: %v", err)
 	}
@@ -60,7 +60,19 @@ func TestLoadRouterFromFile(t *testing.T) {
 		t.Fatalf("got profile %q want local-default", got)
 	}
 
-	if _, _, err := LoadRouterFromFile(filepath.Join(dir, "missing.json")); err == nil {
+	if _, _, err := LoadRouterFromFile(filepath.Join(dir, "missing.json"), "nomic", 768); err == nil {
 		t.Fatalf("expected error for missing file")
+	}
+}
+
+func TestProfilesWithoutVectorSettingsUseTheServersEmbedder(t *testing.T) {
+	raw := []byte(`{"default_profile":"plain","storage_profiles":[{"name":"plain","vector":{"provider":"qdrant"}}]}`)
+	router, _, err := ParseRouterConfig(raw, "nomic", 768)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := IndexSpec{Profile: "plain", TenantID: "t-1", ModelID: "nomic", Dimensions: 768, Metric: MetricCosine}
+	if got := router.Resolve("t-1", models.MemoryTypeSemantic).IndexSpec("t-1"); got != want {
+		t.Fatalf("got %+v want %+v", got, want)
 	}
 }

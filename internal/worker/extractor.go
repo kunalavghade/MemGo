@@ -21,6 +21,7 @@ import (
 const (
 	defaultMaxExtractedFacts = 20
 	defaultDedupThreshold    = 0.85
+	duplicateCandidates      = 20
 	extractionSystemPrompt   = "Extract durable facts and optional relations as JSON: {\"facts\":[{\"memory_type\":\"profile|preference|skill|semantic|episodic\",\"content\":\"...\",\"importance\":0.8}],\"relations\":[{\"from_index\":0,\"to_index\":1,\"relation_type\":\"RELATED_TO\"}]}. Return only JSON."
 )
 
@@ -236,38 +237,43 @@ func (e *Extractor) findDuplicate(ctx context.Context, owner models.Memory, memT
 		return "", nil
 	}
 
-	modelID := profile.Vector.EmbeddingModel
-	if modelID == "" {
-		modelID = e.deps.Embedder.ModelID()
-	}
-	dims := profile.Vector.Dimensions
-	if dims <= 0 {
-		dims = e.deps.Embedder.Dimensions()
-	}
-	metric := profile.Vector.Metric
-	if metric == "" {
-		metric = storage.MetricCosine
-	}
-
-	hits, err := vector.Search(ctx, storage.IndexSpec{
-		Profile:    profile.Name,
-		TenantID:   tenantID,
-		ModelID:    modelID,
-		Dimensions: dims,
-		Metric:     metric,
-		Isolation:  profile.Isolation,
-	}, storage.VectorQuery{
+	scope := models.SearchScope{AgentID: owner.AgentID, Namespace: owner.Namespace}
+	hits, err := vector.Search(ctx, vectorIndexSpec(e.deps.Embedder, profile, tenantID), storage.VectorQuery{
 		Embedding: vectors[0],
-		Limit:     1,
-		Scope:     models.SearchScope{AgentID: owner.AgentID, Namespace: owner.Namespace},
+		Limit:     duplicateCandidates,
+		Scope:     scope,
 	})
 	if err != nil {
 		return "", fmt.Errorf("searching for duplicate memory: %w", err)
 	}
-	if len(hits) == 0 || hits[0].Score < e.deps.DedupThreshold {
+	return e.closestInScope(ctx, tenantID, scope, hits)
+}
+
+func (e *Extractor) closestInScope(ctx context.Context, tenantID string, scope models.SearchScope, hits []models.ScoredHit) (string, error) {
+	closeIDs := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Score >= e.deps.DedupThreshold {
+			closeIDs = append(closeIDs, hit.MemoryID)
+		}
+	}
+	if len(closeIDs) == 0 {
 		return "", nil
 	}
-	return hits[0].MemoryID, nil
+	memories, err := e.deps.Metadata.GetByIDs(ctx, tenantID, closeIDs)
+	if err != nil {
+		return "", fmt.Errorf("loading duplicate candidates: %w", err)
+	}
+	now := e.now()
+	inScope := make(map[string]bool, len(memories))
+	for _, memory := range memories {
+		inScope[memory.ID] = scope.Matches(memory, now)
+	}
+	for _, id := range closeIDs {
+		if inScope[id] {
+			return id, nil
+		}
+	}
+	return "", nil
 }
 
 func parseExtractionBundle(raw string, maxFacts int) ([]extractedFact, []extractedRelation, error) {

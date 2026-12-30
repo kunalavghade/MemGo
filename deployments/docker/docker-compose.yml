@@ -126,19 +126,19 @@ services:
 
   chromadb:
     profiles: ["chromadb", "all"]
-    image: chromadb/chroma:latest
+    image: chromadb/chroma:1.5.9
     ports:
       - "${CHROMADB_PORT:-8000}:8000"
 
   qdrant:
     profiles: ["qdrant", "all"]
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.21.0
     ports:
       - "${QDRANT_PORT:-6333}:6333"
 
   neo4j:
     profiles: ["neo4j", "all"]
-    image: neo4j:5
+    image: neo4j:5.26.35-community
     environment:
       NEO4J_AUTH: neo4j/memgo_dev_password
     ports:

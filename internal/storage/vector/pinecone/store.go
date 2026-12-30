@@ -101,10 +101,7 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 		end := min(start+defaultBatchMax, len(records))
 		vectors := make([]map[string]any, 0, end-start)
 		for _, rec := range records[start:end] {
-			meta := make(map[string]any, len(rec.Metadata)+3)
-			for k, v := range rec.Metadata {
-				meta[k] = v
-			}
+			meta := storage.ScalarMetadata(rec.Metadata)
 			meta["tenant_id"] = rec.TenantID
 			meta["memory_type"] = string(rec.MemoryType)
 			meta["version"] = rec.Version

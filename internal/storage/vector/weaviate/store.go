@@ -84,7 +84,7 @@ func (s *Store) Name() string {
 func (s *Store) Capabilities() storage.Capabilities {
 	return storage.Capabilities{
 		SupportsHybrid:       true,
-		SupportsNativeFilter: true,
+		SupportsNativeFilter: false,
 		SupportsBatchUpsert:  true,
 		SupportsQuantization: true,
 		MaxBatchSize:         defaultBatchMax,
@@ -100,7 +100,7 @@ func (s *Store) Capabilities() storage.Capabilities {
 	}
 }
 
-func (s *Store) EnsureIndex(ctx context.Context, _ storage.IndexSpec) error {
+func (s *Store) EnsureIndex(ctx context.Context, spec storage.IndexSpec) error {
 	s.mu.RLock()
 	ok := s.ensured
 	s.mu.RUnlock()
@@ -127,6 +127,9 @@ func (s *Store) EnsureIndex(ctx context.Context, _ storage.IndexSpec) error {
 		body := map[string]any{
 			"class":      s.class,
 			"vectorizer": "none",
+			"vectorIndexConfig": map[string]any{
+				"distance": weaviateDistance(spec.Metric),
+			},
 			"properties": []map[string]any{
 				{"name": "memory_id", "dataType": []string{"text"}},
 				{"name": "tenant_id", "dataType": []string{"text"}, "tokenization": "field"},
@@ -204,7 +207,13 @@ func firstBatchError(results []batchResult) error {
 	return nil
 }
 
-func (s *Store) DeleteBatch(ctx context.Context, _ storage.IndexSpec, memoryIDs []string) error {
+func (s *Store) DeleteBatch(ctx context.Context, spec storage.IndexSpec, memoryIDs []string) error {
+	if len(memoryIDs) == 0 {
+		return nil
+	}
+	if err := s.EnsureIndex(ctx, spec); err != nil {
+		return err
+	}
 	for _, id := range memoryIDs {
 		path := "/v1/objects/" + url.PathEscape(s.class) + "/" + url.PathEscape(id)
 		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.baseURL+path, nil)
@@ -245,7 +254,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 			Get map[string][]struct {
 				MemoryID   string `json:"memory_id"`
 				Additional struct {
-					Certainty float64 `json:"certainty"`
+					Distance float64 `json:"distance"`
 				} `json:"_additional"`
 			} `json:"Get"`
 		} `json:"data"`
@@ -264,7 +273,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 	for _, row := range rows {
 		hits = append(hits, models.ScoredHit{
 			MemoryID: row.MemoryID,
-			Score:    row.Additional.Certainty,
+			Score:    distanceToScore(spec.Metric, row.Additional.Distance),
 			Source:   "vector:" + DriverName,
 		})
 	}
@@ -314,13 +323,35 @@ func (s *Store) doJSON(ctx context.Context, method string, path string, body any
 	return nil
 }
 
+func weaviateDistance(metric storage.DistanceMetric) string {
+	switch metric {
+	case storage.MetricDot:
+		return "dot"
+	case storage.MetricL2:
+		return "l2-squared"
+	default:
+		return "cosine"
+	}
+}
+
+func distanceToScore(metric storage.DistanceMetric, distance float64) float64 {
+	switch metric {
+	case storage.MetricDot:
+		return -distance
+	case storage.MetricL2:
+		return 1.0 / (1.0 + distance)
+	default:
+		return 1.0 - distance
+	}
+}
+
 func buildGraphQLQuery(className string, tenantID string, vector []float32, limit int) string {
 	vecStr := make([]string, len(vector))
 	for i, v := range vector {
 		vecStr[i] = strconv.FormatFloat(float64(v), 'g', -1, 32)
 	}
 	return fmt.Sprintf(
-		`{Get{%s(limit:%d nearVector:{vector:[%s]} where:{path:["tenant_id"] operator:Equal valueText:%q}){memory_id _additional{certainty}}}}`,
+		`{Get{%s(limit:%d nearVector:{vector:[%s]} where:{path:["tenant_id"] operator:Equal valueText:%q}){memory_id _additional{distance}}}}`,
 		className, limit, strings.Join(vecStr, ","), tenantID,
 	)
 }
