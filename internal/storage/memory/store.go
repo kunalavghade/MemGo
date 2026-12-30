@@ -19,6 +19,7 @@ type Store struct {
 	nextID      int64
 	tasks       map[string]models.Task
 	taskSeq     []string
+	leases      map[string]time.Time
 	vectors     map[string]storage.VectorRecord
 	docs        map[string]models.LexicalDoc
 	edges       map[string][]models.Edge
@@ -29,6 +30,7 @@ func NewStore() *Store {
 	return &Store{
 		memories:    make(map[string]models.Memory),
 		tasks:       make(map[string]models.Task),
+		leases:      make(map[string]time.Time),
 		vectors:     make(map[string]storage.VectorRecord),
 		docs:        make(map[string]models.LexicalDoc),
 		edges:       make(map[string][]models.Edge),
@@ -146,6 +148,12 @@ func (s *Store) WipeTenant(_ context.Context, tenantID string) (int64, error) {
 			delete(s.edges, k)
 		}
 	}
+	for id, task := range s.tasks {
+		if task.Payload["tenant_id"] == tenantID {
+			s.dropFromQueueLocked(id)
+			delete(s.tasks, id)
+		}
+	}
 	kept := s.events[:0]
 	for _, ev := range s.events {
 		if ev.TenantID != tenantID {
@@ -195,13 +203,17 @@ func (s *Store) ListExpired(_ context.Context, now time.Time, limit int) ([]mode
 func (s *Store) LatestVersion(_ context.Context, tenantID string, memoryID string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.latestVersionLocked(tenantID, memoryID), nil
+}
+
+func (s *Store) latestVersionLocked(tenantID string, memoryID string) int64 {
 	var latest int64
 	for _, e := range s.events {
 		if e.TenantID == tenantID && e.MemoryID == memoryID && e.Version > latest {
 			latest = e.Version
 		}
 	}
-	return latest, nil
+	return latest
 }
 
 func (s *Store) Append(_ context.Context, event models.HistoryEvent) (models.HistoryEvent, error) {
@@ -238,58 +250,6 @@ func (s *Store) ListSince(_ context.Context, tenantID string, afterEventID int64
 		}
 	}
 	return out, nil
-}
-
-func (s *Store) Enqueue(_ context.Context, task models.Task) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.tasks[task.ID]; !exists {
-		s.taskSeq = append(s.taskSeq, task.ID)
-	}
-	s.tasks[task.ID] = task
-	return nil
-}
-
-func (s *Store) ClaimNext(_ context.Context, queueName string) (models.Task, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now().UTC()
-	for _, id := range s.taskSeq {
-		task, ok := s.tasks[id]
-		if !ok || task.QueueName != queueName || task.Status != models.TaskStatusPending {
-			continue
-		}
-		if task.AvailableAt.After(now) {
-			continue
-		}
-		task.Status = models.TaskStatusRunning
-		s.tasks[id] = task
-		return task, nil
-	}
-	return models.Task{}, models.ErrQueueEmpty
-}
-
-func (s *Store) Complete(_ context.Context, taskID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if task, ok := s.tasks[taskID]; ok {
-		task.Status = models.TaskStatusCompleted
-		s.tasks[taskID] = task
-	}
-	return nil
-}
-
-func (s *Store) Requeue(_ context.Context, task models.Task, retryCount int, availableAt time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.tasks[task.ID]; !exists {
-		s.taskSeq = append(s.taskSeq, task.ID)
-	}
-	task.Status = models.TaskStatusPending
-	task.RetryCount = retryCount
-	task.AvailableAt = availableAt
-	s.tasks[task.ID] = task
-	return nil
 }
 
 func (s *Store) EnsureIndex(_ context.Context, _ storage.IndexSpec) error {

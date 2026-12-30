@@ -17,6 +17,9 @@ const (
 	RoleWorker   Role = "worker"
 )
 
+// minTaskLease keeps lease renewals from overloading the database or expiring on a brief pause.
+const minTaskLease = 5 * time.Second
+
 type Config struct {
 	Role                Role
 	HTTPAddr            string
@@ -61,6 +64,7 @@ type Config struct {
 	StoreTimeout        time.Duration
 	ShutdownTimeout     time.Duration
 	PollTimeout         time.Duration
+	TaskLease           time.Duration
 	ReflectionInterval  time.Duration
 	WorkerConcurrency   int
 	MaxBatchSize        int
@@ -130,6 +134,11 @@ func LoadFromEnv() (Config, error) {
 		errs = append(errs, err)
 	} else if ok {
 		cfg.PollTimeout = v
+	}
+	if v, ok, err := readDurationEnv("MEMGO_TASK_LEASE"); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		cfg.TaskLease = v
 	}
 	if v, ok, err := readDurationEnv("MEMGO_REFLECTION_INTERVAL"); err != nil {
 		errs = append(errs, err)
@@ -212,6 +221,9 @@ func (c *Config) applyDefaults() {
 	if c.PollTimeout <= 0 {
 		c.PollTimeout = 30 * time.Second
 	}
+	if c.TaskLease == 0 {
+		c.TaskLease = time.Minute
+	}
 	if c.ReflectionInterval == 0 {
 		c.ReflectionInterval = 5 * time.Minute
 	}
@@ -241,6 +253,9 @@ func (c Config) Validate() error {
 	}
 	if c.StoreTimeout > c.RequestTimeout {
 		errs = append(errs, errors.New("store timeout must not exceed request timeout"))
+	}
+	if c.TaskLease < minTaskLease {
+		errs = append(errs, fmt.Errorf("task lease must be at least %s", minTaskLease))
 	}
 	if c.WorkerConcurrency < 1 {
 		errs = append(errs, errors.New("worker concurrency must be at least 1"))

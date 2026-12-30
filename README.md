@@ -18,14 +18,14 @@
 
 Most AI memory stacks force you to babysit **Kafka + Redis + Celery + a Vector DB + a Graph DB** before storing your first fact.
 
-**MemGo** replaces all of that middleware with a **single Go binary** and **PostgreSQL**. Inspired by Temporal's architecture, MemGo combines append-only event sourcing, `FOR UPDATE SKIP LOCKED` task queues, synchronous in-memory worker handoff, and pluggable storage profiles — so you can start on Postgres in 30 seconds and route enterprise tenants to Qdrant, Milvus, ChromaDB, or Neo4j without rewriting a line of agent code.
+**MemGo** replaces all of that middleware with a **single Go binary** and **PostgreSQL**. Inspired by Temporal's architecture, MemGo combines append-only event sourcing, `FOR UPDATE SKIP LOCKED` task queues, crash-safe tasks with instant worker wake-up, and pluggable storage profiles — so you can start on Postgres in 30 seconds and route enterprise tenants to Qdrant, Milvus, ChromaDB, or Neo4j without rewriting a line of agent code.
 
 ---
 
 ## ✨ Why MemGo?
 
 - **Zero External Brokers** — No Kafka, no Redis, no RabbitMQ. Task routing, retries, scheduling, and event logs run natively over PostgreSQL.
-- **Temporal-Style Durability** — Append-only `history_events`, optimistic concurrency (`409 Conflict`), idempotent event-driven index projections, and `projection_checkpoints` with `session`/`strong` read consistency.
+- **Temporal-Style Durability** — Events, memories and follow-up tasks commit in one transaction, and tasks from dead workers are recovered automatically. Append-only `history_events`, optimistic concurrency (`409 Conflict`), idempotent event-driven index projections, and `projection_checkpoints` with `session`/`strong` read consistency.
 - **True Pluggability (Build-Tag Slim Binaries)** — Compile in only the backends you ship: `pgvector` (default), `ChromaDB`, `Qdrant`, `Milvus`, and `Neo4j`.
 - **Multi-Tenant Profile Routing** — Route by `(tenant_id, memory_type)` using `MEMGO_STORAGE_CONFIG` with per-profile circuit breakers and zero-downtime `memgo backfill`.
 - **Local-First AI** — Built-in `llmcpp/` client speaks `/v1/embeddings` and `/v1/chat/completions` for offline **Ollama** or **`llama.cpp`** runs (separate embedding and chat models supported).
@@ -41,7 +41,7 @@ Most AI memory stacks force you to babysit **Kafka + Redis + Celery + a Vector D
 flowchart LR
     Client["AI Agent / SDK / UI"] --> Frontend["Frontend Service (HTTP + Scatter-Gather)"]
     Frontend -->|"Atomic Event"| History["History Service"]
-    Frontend -->|"Sync Match / Enqueue"| Matching["Matching Service (SKIP LOCKED)"]
+    Frontend -->|"Wake Worker"| Matching["Matching Service (SKIP LOCKED)"]
     History --> PG["PostgreSQL (Canonical Source of Truth)"]
     Matching --> Worker["Worker Service (Projector / Extractor / Conflict / Reflector)"]
     Worker -->|"Embeddings / LLM"| LLM["Ollama / llama.cpp / OpenAI-Compatible"]
@@ -182,7 +182,7 @@ memgo/
 │   ├── config/           Environment loader & validation
 │   ├── frontend/         HTTP API, scatter-gather RRF, reranker, rate limiter, UI & metrics
 │   ├── history/          Append-only event sourcing with optimistic concurrency
-│   ├── matching/         In-memory synchronous handoff & SKIP LOCKED task queues
+│   ├── matching/         Durable SKIP LOCKED task queues, worker wake-up & lease recovery
 │   ├── models/           Domain structs, queue/event constants & sentinel errors
 │   ├── storage/          Interfaces, registry, router, pool, circuit breaker & migrations
 │   │   ├── graph/        neo4j driver

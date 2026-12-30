@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -12,87 +13,135 @@ import (
 
 type TaskRepository interface {
 	Enqueue(ctx context.Context, task models.Task) error
-	ClaimNext(ctx context.Context, queueName string) (models.Task, error)
+	ClaimNext(ctx context.Context, queueName string, lease time.Duration) (models.Task, error)
+	// ExtendLease, Fail and Requeue return models.ErrTaskLost when the task is no longer held at that attempt.
+	ExtendLease(ctx context.Context, task models.Task, lease time.Duration) error
+	Fail(ctx context.Context, task models.Task) error
+	ReclaimExpired(ctx context.Context, maxRetries int, lease time.Duration) ([]models.Task, error)
 	Complete(ctx context.Context, taskID string) error
 	Requeue(ctx context.Context, task models.Task, retryCount int, availableAt time.Time) error
 }
 
+const DefaultTaskLease = time.Minute
+
 type waiter struct {
-	ch chan models.Task
+	wake chan struct{}
+}
+
+type Option func(*Service)
+
+// WithTaskLease sets how long a claimed task may go without renewal before it is given to another worker.
+func WithTaskLease(lease time.Duration) Option {
+	return func(s *Service) {
+		if lease > 0 {
+			s.lease = lease
+		}
+	}
 }
 
 type Service struct {
 	repo    TaskRepository
+	lease   time.Duration
 	mu      sync.Mutex
 	waiters map[string][]*waiter
 	now     func() time.Time
 }
 
-func NewService(repo TaskRepository) *Service {
-	return &Service{
+func NewService(repo TaskRepository, opts ...Option) *Service {
+	s := &Service{
 		repo:    repo,
+		lease:   DefaultTaskLease,
 		waiters: make(map[string][]*waiter),
 		now:     func() time.Time { return time.Now().UTC() },
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
+func (s *Service) TaskLease() time.Duration {
+	return s.lease
+}
+
+// Enqueue persists the task before waking a worker and reports whether one was waiting.
 func (s *Service) Enqueue(ctx context.Context, task models.Task) (bool, error) {
 	if task.ID == "" || task.QueueName == "" {
 		return false, fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
 	}
-	if task.Status == "" {
-		task.Status = models.TaskStatusPending
-	}
-	if task.CreatedAt.IsZero() {
-		task.CreatedAt = s.now()
-	}
-	if task.AvailableAt.IsZero() {
-		task.AvailableAt = task.CreatedAt
-	}
-
-	if task.AvailableAt.After(s.now()) {
-		if err := s.repo.Enqueue(ctx, task); err != nil {
-			return false, fmt.Errorf("persisting delayed task %s: %w", task.ID, err)
-		}
-		return false, nil
-	}
-
-	if s.trySyncMatch(task) {
-		return true, nil
-	}
-
+	now := s.now()
+	task = task.WithDefaults(now)
 	if err := s.repo.Enqueue(ctx, task); err != nil {
 		return false, fmt.Errorf("persisting task %s: %w", task.ID, err)
 	}
-	return false, nil
+	if task.AvailableAt.After(now) {
+		return false, nil
+	}
+	return s.Notify(task.QueueName), nil
+}
+
+// Notify wakes one worker waiting on the queue and reports whether there was one.
+func (s *Service) Notify(queueName string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	queue := s.waiters[queueName]
+	if len(queue) == 0 {
+		return false
+	}
+	queue[0].wake <- struct{}{}
+	s.setWaitersLocked(queueName, queue[1:])
+	return true
 }
 
 func (s *Service) Poll(ctx context.Context, queueName string) (models.Task, error) {
 	if queueName == "" {
 		return models.Task{}, fmt.Errorf("queue_name is required: %w", models.ErrInvalidInput)
 	}
-	if err := ctx.Err(); err != nil {
-		return models.Task{}, err
-	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return models.Task{}, err
+		}
+		// Registering before claiming means a task saved in between still wakes this worker.
+		w := s.addWaiter(queueName)
+		task, err := s.repo.ClaimNext(ctx, queueName, s.lease)
+		if err == nil {
+			s.releaseWaiter(queueName, w)
+			return task, nil
+		}
+		if !errors.Is(err, models.ErrQueueEmpty) {
+			s.releaseWaiter(queueName, w)
+			return models.Task{}, fmt.Errorf("claiming task from queue %s: %w", queueName, err)
+		}
 
-	task, err := s.repo.ClaimNext(ctx, queueName)
-	if err == nil {
-		return task, nil
+		select {
+		case <-w.wake:
+		case <-ctx.Done():
+			s.releaseWaiter(queueName, w)
+			return models.Task{}, ctx.Err()
+		}
 	}
-	if !errors.Is(err, models.ErrQueueEmpty) {
-		return models.Task{}, fmt.Errorf("claiming task from queue %s: %w", queueName, err)
-	}
+}
 
-	w := &waiter{ch: make(chan models.Task)}
-	s.addWaiter(queueName, w)
+func (s *Service) ExtendLease(ctx context.Context, task models.Task) error {
+	return s.repo.ExtendLease(ctx, task, s.lease)
+}
 
-	select {
-	case task := <-w.ch:
-		return task, nil
-	case <-ctx.Done():
-		s.removeWaiter(queueName, w)
-		return models.Task{}, ctx.Err()
+func (s *Service) Fail(ctx context.Context, task models.Task) error {
+	return s.repo.Fail(ctx, task)
+}
+
+// ReclaimExpired returns tasks abandoned by dead workers to their queues, or fails them once out of retries.
+func (s *Service) ReclaimExpired(ctx context.Context, maxRetries int) ([]models.Task, error) {
+	reclaimed, err := s.repo.ReclaimExpired(ctx, maxRetries, s.lease)
+	if err != nil {
+		return nil, err
 	}
+	for _, task := range reclaimed {
+		if task.Status == models.TaskStatusPending {
+			s.Notify(task.QueueName)
+		}
+	}
+	return reclaimed, nil
 }
 
 func (s *Service) Complete(ctx context.Context, taskID string) error {
@@ -106,33 +155,7 @@ func (s *Service) Requeue(ctx context.Context, task models.Task, retryCount int,
 	if task.ID == "" || task.QueueName == "" {
 		return fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
 	}
-	task.Status = models.TaskStatusPending
-	task.RetryCount = retryCount
-	task.AvailableAt = availableAt
-	if task.CreatedAt.IsZero() {
-		task.CreatedAt = s.now()
-	}
 	return s.repo.Requeue(ctx, task, retryCount, availableAt)
-}
-
-func (s *Service) trySyncMatch(task models.Task) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	queue := s.waiters[task.QueueName]
-	for len(queue) > 0 {
-		w := queue[0]
-		queue = queue[1:]
-		task.Status = models.TaskStatusRunning
-		select {
-		case w.ch <- task:
-			s.setWaitersLocked(task.QueueName, queue)
-			return true
-		default:
-		}
-	}
-	s.setWaitersLocked(task.QueueName, queue)
-	return false
 }
 
 func (s *Service) WaiterCount(queueName string) int {
@@ -141,24 +164,31 @@ func (s *Service) WaiterCount(queueName string) int {
 	return len(s.waiters[queueName])
 }
 
-func (s *Service) addWaiter(queueName string, w *waiter) {
+func (s *Service) addWaiter(queueName string) *waiter {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	w := &waiter{wake: make(chan struct{}, 1)}
 	s.waiters[queueName] = append(s.waiters[queueName], w)
+	return w
 }
 
-func (s *Service) removeWaiter(queueName string, target *waiter) {
+// releaseWaiter unregisters w, passing on a wake-up it received but did not use.
+func (s *Service) releaseWaiter(queueName string, w *waiter) {
+	if !s.removeWaiter(queueName, w) {
+		s.Notify(queueName)
+	}
+}
+
+func (s *Service) removeWaiter(queueName string, target *waiter) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	queue := s.waiters[queueName]
-	for i, w := range queue {
-		if w == target {
-			queue = append(queue[:i], queue[i+1:]...)
-			s.setWaitersLocked(queueName, queue)
-			return
-		}
+	i := slices.Index(queue, target)
+	if i < 0 {
+		return false
 	}
+	s.setWaitersLocked(queueName, slices.Delete(queue, i, i+1))
+	return true
 }
 
 func (s *Service) setWaitersLocked(queueName string, queue []*waiter) {

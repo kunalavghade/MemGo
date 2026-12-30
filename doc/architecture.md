@@ -75,7 +75,8 @@ The History Service is the brain of the durable execution model. Instead of just
 The Matching Service replaces traditional message brokers like Kafka and Redis. It handles task-routing via long-lived gRPC streams over lightweight, indexing-optimized Postgres queue tables.
 *   **Postgres-Backed Queues:** Maintains logical Task Queues in PostgreSQL.
 *   **Long-Polling:** Workers open a long-lived gRPC connection to the Matching Service, waiting for work using Go channels and `context.Context`.
-*   **Synchronous Matching:** *Crucial for low latency.* If a Worker is actively polling the Matching service at the exact moment the Frontend submits a new task, the task is handed directly to the Worker in memory—bypassing the database write entirely.
+*   **Synchronous Matching:** *Crucial for low latency.* Every task is saved to Postgres first. If a Worker is already polling when the Frontend submits it, that Worker is woken immediately in memory instead of waiting for its next poll.
+*   **Lease Recovery:** A running Worker keeps renewing a lease on its task. If the Worker dies, the lease expires (`MEMGO_TASK_LEASE`) and another Worker picks the task up.
 
 #### 4. Worker Service (The Compute Engine)
 Workers handle compute-heavy operations like LLM extraction, generating vector arrays, and scheduling reflection tasks. They contain no state and simply ask the Matching Service for work, execute it, and report the results back to the History Service.
@@ -120,7 +121,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 ### Phase 2: Temporal-Like Task Routing (Matching)
 - [x] Build the **Matching** service logic over Postgres.
 - [x] Implement long-polling for internal **Workers** using Go channels and `context.Context`.
-- [x] Support "Synchronous Matching": pass tasks instantly without hitting the DB queue if a worker is actively polling.
+- [x] Support "Synchronous Matching": save every task first, then instantly wake a worker that is already polling.
 
 ### Phase 3: Parallel Memory Extraction (Workers)
 - [x] Build the worker execution logic.

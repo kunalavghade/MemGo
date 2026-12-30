@@ -251,11 +251,9 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  now,
 	}
 
-	event, err := s.deps.History.Append(r.Context(), history.AppendRequest{
-		MemoryID:        memory.ID,
-		TenantID:        memory.TenantID,
-		EventType:       models.EventMemoryCreated,
-		ExpectedVersion: 0,
+	change, syncMatched, err := s.commitChange(r.Context(), history.ChangeRequest{
+		EventType: models.EventMemoryCreated,
+		Memory:    memory,
 		Payload: map[string]any{
 			"memory_type": memory.MemoryType,
 			"content":     memory.Content,
@@ -266,40 +264,10 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	memory.LastEventID = event.EventID
-	stored, err := s.deps.Metadata.Create(r.Context(), memory)
-	if err != nil {
-		s.writeServiceError(w, r, err)
-		return
-	}
-
-	taskID := newID()
-	syncMatched := false
-	if s.deps.Matching != nil {
-		matched, err := s.deps.Matching.Enqueue(r.Context(), models.Task{
-			ID:        taskID,
-			QueueName: models.QueueIndexing,
-			Payload: map[string]any{
-				"tenant_id":   stored.TenantID,
-				"memory_id":   stored.ID,
-				"memory_type": stored.MemoryType,
-				"event_type":  event.EventType,
-				"version":     stored.Version,
-				"event_id":    event.EventID,
-			},
-		})
-		if err != nil {
-			s.deps.Logger.Error("enqueue indexing task failed", "request_id", w.Header().Get(headerRequestID), "memory_id", stored.ID, "error", err)
-			writeError(w, http.StatusInternalServerError, "failed to schedule indexing task")
-			return
-		}
-		syncMatched = matched
-	}
-
 	writeJSON(w, http.StatusCreated, createMemoryResponse{
-		Memory:      stored,
-		EventID:     event.EventID,
-		TaskID:      taskID,
+		Memory:      change.Memory,
+		EventID:     change.Event.EventID,
+		TaskID:      change.IndexTaskID,
 		SyncMatched: syncMatched,
 	})
 }
@@ -445,10 +413,9 @@ func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	updated.UpdatedAt = time.Now().UTC()
 
-	event, err := s.deps.History.Append(r.Context(), history.AppendRequest{
-		MemoryID:        updated.ID,
-		TenantID:        updated.TenantID,
+	change, syncMatched, err := s.commitChange(r.Context(), history.ChangeRequest{
 		EventType:       models.EventMemoryUpdated,
+		Memory:          updated,
 		ExpectedVersion: req.ExpectedVersion,
 		Payload: map[string]any{
 			"memory_type": updated.MemoryType,
@@ -460,25 +427,10 @@ func (s *Server) handleUpdateMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated.Version = event.Version
-	updated.LastEventID = event.EventID
-	stored, err := s.deps.Metadata.Update(r.Context(), updated)
-	if err != nil {
-		s.writeServiceError(w, r, err)
-		return
-	}
-
-	taskID, syncMatched, err := s.enqueueProjection(r.Context(), stored, event)
-	if err != nil {
-		s.deps.Logger.Error("enqueue update indexing task failed", "request_id", w.Header().Get(headerRequestID), "memory_id", stored.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to schedule indexing task")
-		return
-	}
-
 	writeJSON(w, http.StatusOK, createMemoryResponse{
-		Memory:      stored,
-		EventID:     event.EventID,
-		TaskID:      taskID,
+		Memory:      change.Memory,
+		EventID:     change.Event.EventID,
+		TaskID:      change.IndexTaskID,
 		SyncMatched: syncMatched,
 	})
 }
@@ -504,10 +456,9 @@ func (s *Server) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	event, err := s.deps.History.Append(r.Context(), history.AppendRequest{
-		MemoryID:        existing.ID,
-		TenantID:        existing.TenantID,
+	change, syncMatched, err := s.commitChange(r.Context(), history.ChangeRequest{
 		EventType:       models.EventMemoryDeleted,
+		Memory:          existing,
 		ExpectedVersion: existing.Version,
 		Payload: map[string]any{
 			"memory_type": existing.MemoryType,
@@ -518,22 +469,10 @@ func (s *Server) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.deps.Metadata.Delete(r.Context(), tenantID, memoryID); err != nil {
-		s.writeServiceError(w, r, err)
-		return
-	}
-
-	taskID, syncMatched, err := s.enqueueProjection(r.Context(), existing, event)
-	if err != nil {
-		s.deps.Logger.Error("enqueue delete indexing task failed", "request_id", w.Header().Get(headerRequestID), "memory_id", existing.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to schedule delete projection task")
-		return
-	}
-
 	writeJSON(w, http.StatusOK, deleteMemoryResponse{
 		MemoryID:    existing.ID,
-		EventID:     event.EventID,
-		TaskID:      taskID,
+		EventID:     change.Event.EventID,
+		TaskID:      change.IndexTaskID,
 		SyncMatched: syncMatched,
 	})
 }
@@ -620,24 +559,19 @@ func (s *Server) handleExtractAsync(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) enqueueProjection(ctx context.Context, memory models.Memory, event models.HistoryEvent) (string, bool, error) {
-	taskID := newID()
-	if s.deps.Matching == nil {
-		return taskID, false, nil
+// commitChange saves the change with its indexing task and reports whether a worker was waiting for it.
+func (s *Server) commitChange(ctx context.Context, req history.ChangeRequest) (models.MemoryChange, bool, error) {
+	if s.deps.Matching != nil {
+		req.IndexTaskID = newID()
 	}
-	matched, err := s.deps.Matching.Enqueue(ctx, models.Task{
-		ID:        taskID,
-		QueueName: models.QueueIndexing,
-		Payload: map[string]any{
-			"tenant_id":   memory.TenantID,
-			"memory_id":   memory.ID,
-			"memory_type": memory.MemoryType,
-			"event_type":  event.EventType,
-			"version":     event.Version,
-			"event_id":    event.EventID,
-		},
-	})
-	return taskID, matched, err
+	applied, err := s.deps.History.Commit(ctx, history.CommitRequest{Changes: []history.ChangeRequest{req}})
+	if err != nil {
+		return models.MemoryChange{}, false, err
+	}
+	if s.deps.Matching == nil {
+		return applied[0], false, nil
+	}
+	return applied[0], s.deps.Matching.Notify(models.QueueIndexing), nil
 }
 
 type searchRequest struct {

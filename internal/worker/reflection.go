@@ -115,11 +115,20 @@ func (r *Reflector) CompressMemories(ctx context.Context, tenantID string, memor
 
 	now := r.now()
 	summaryID := hashUUID("compress:" + taskID + ":" + tenantID)
-	event, err := r.deps.History.Append(ctx, history.AppendRequest{
-		MemoryID:        summaryID,
-		TenantID:        tenantID,
-		EventType:       models.EventMemoryCreated,
-		ExpectedVersion: 0,
+	compressed := models.Memory{
+		ID:         summaryID,
+		TenantID:   tenantID,
+		MemoryType: models.MemoryTypeSemantic,
+		Content:    summary,
+		Importance: 0.8,
+		Confidence: 0.9,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	changes := make([]history.ChangeRequest, 0, len(memories)+1)
+	changes = append(changes, history.ChangeRequest{
+		EventType: models.EventMemoryCreated,
+		Memory:    compressed,
 		Payload: map[string]any{
 			"memory_type": models.MemoryTypeSemantic,
 			"content":     summary,
@@ -127,78 +136,18 @@ func (r *Reflector) CompressMemories(ctx context.Context, tenantID string, memor
 			"source_ids":  memoryIDs,
 		},
 	})
-	if err != nil {
-		return models.Memory{}, fmt.Errorf("appending compressed summary event: %w", err)
-	}
-
-	compressed := models.Memory{
-		ID:          summaryID,
-		TenantID:    tenantID,
-		MemoryType:  models.MemoryTypeSemantic,
-		Content:     summary,
-		Importance:  0.8,
-		Confidence:  0.9,
-		Version:     event.Version,
-		LastEventID: event.EventID,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if _, err := r.deps.Metadata.Create(ctx, compressed); err != nil {
-		return models.Memory{}, fmt.Errorf("creating compressed summary memory: %w", err)
-	}
-
 	for _, old := range memories {
-		delEv, err := r.deps.History.Append(ctx, history.AppendRequest{
-			MemoryID:        old.ID,
-			TenantID:        tenantID,
-			EventType:       models.EventMemoryDeleted,
-			ExpectedVersion: old.Version,
-			Payload: map[string]any{
-				"reason":      "compressed",
-				"summary_id":  summaryID,
-				"memory_type": old.MemoryType,
-			},
-		})
-		if err != nil {
-			if errors.Is(err, models.ErrConflict) {
-				continue
-			}
-			return compressed, fmt.Errorf("appending delete event for compressed memory %s: %w", old.ID, err)
-		}
-		if err := r.deps.Metadata.Delete(ctx, tenantID, old.ID); err != nil && !errors.Is(err, models.ErrNotFound) {
-			return compressed, fmt.Errorf("deleting compressed memory %s: %w", old.ID, err)
-		}
-		if r.deps.Matching != nil {
-			_, _ = r.deps.Matching.Enqueue(ctx, models.Task{
-				ID:        hashUUID(fmt.Sprintf("comp-del:%s:%d", old.ID, delEv.EventID)),
-				QueueName: models.QueueIndexing,
-				Payload: map[string]any{
-					"tenant_id":   tenantID,
-					"memory_id":   old.ID,
-					"memory_type": old.MemoryType,
-					"event_type":  models.EventMemoryDeleted,
-					"version":     delEv.Version,
-					"event_id":    delEv.EventID,
-				},
-			})
-		}
+		changes = append(changes, deleteRequest(old, map[string]any{"reason": "compressed", "summary_id": summaryID}))
 	}
 
-	if r.deps.Matching != nil {
-		_, _ = r.deps.Matching.Enqueue(ctx, models.Task{
-			ID:        hashUUID(fmt.Sprintf("comp-idx:%s:%d", summaryID, event.EventID)),
-			QueueName: models.QueueIndexing,
-			Payload: map[string]any{
-				"tenant_id":   tenantID,
-				"memory_id":   summaryID,
-				"memory_type": compressed.MemoryType,
-				"event_type":  models.EventMemoryCreated,
-				"version":     compressed.Version,
-				"event_id":    event.EventID,
-			},
-		})
+	applied, err := commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
+		Changes:         changes,
+		CompletesTaskID: taskID,
+	})
+	if err != nil {
+		return models.Memory{}, fmt.Errorf("replacing %d memories with summary %s: %w", len(memories), summaryID, err)
 	}
-	return compressed, nil
+	return applied[0].Memory, nil
 }
 
 func (r *Reflector) RunScheduler(ctx context.Context, interval time.Duration, logger *slog.Logger) {
@@ -248,50 +197,27 @@ func (r *Reflector) SweepExpired(ctx context.Context, batchSize int) (int, error
 
 	deleted := 0
 	for _, mem := range expired {
-		event, err := r.deps.History.Append(ctx, history.AppendRequest{
-			MemoryID:        mem.ID,
-			TenantID:        mem.TenantID,
-			EventType:       models.EventMemoryDeleted,
-			ExpectedVersion: mem.Version,
-			Payload: map[string]any{
-				"memory_type": mem.MemoryType,
-				"reason":      "ttl_expired",
-			},
-		})
+		ok, err := r.deleteMemory(ctx, mem, map[string]any{"reason": "ttl_expired"})
 		if err != nil {
-			if errors.Is(err, models.ErrConflict) {
-				continue
-			}
-			return deleted, fmt.Errorf("appending expiry delete event for memory %s: %w", mem.ID, err)
-		}
-
-		if err := r.deps.Metadata.Delete(ctx, mem.TenantID, mem.ID); err != nil {
-			if errors.Is(err, models.ErrNotFound) {
-				continue
-			}
 			return deleted, fmt.Errorf("deleting expired memory %s: %w", mem.ID, err)
 		}
-
-		if r.deps.Matching != nil {
-			_, err := r.deps.Matching.Enqueue(ctx, models.Task{
-				ID:        hashUUID(fmt.Sprintf("ttl-del:%s:%d", mem.ID, event.EventID)),
-				QueueName: models.QueueIndexing,
-				Payload: map[string]any{
-					"tenant_id":   mem.TenantID,
-					"memory_id":   mem.ID,
-					"memory_type": mem.MemoryType,
-					"event_type":  models.EventMemoryDeleted,
-					"version":     event.Version,
-					"event_id":    event.EventID,
-				},
-			})
-			if err != nil {
-				return deleted, fmt.Errorf("enqueueing delete projection for expired memory %s: %w", mem.ID, err)
-			}
+		if !ok {
+			continue
 		}
 		deleted++
 	}
 	return deleted, nil
+}
+
+// deleteMemory reports false when the memory changed or disappeared since it was read.
+func (r *Reflector) deleteMemory(ctx context.Context, memory models.Memory, payload map[string]any) (bool, error) {
+	_, err := commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
+		Changes: []history.ChangeRequest{deleteRequest(memory, payload)},
+	})
+	if errors.Is(err, models.ErrConflict) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func normalizeDedupKey(content string) string {
@@ -339,45 +265,12 @@ func (r *Reflector) DeduplicateMemories(ctx context.Context, tenantID string, ba
 		}
 		seen[key] = keeper
 
-		event, err := r.deps.History.Append(ctx, history.AppendRequest{
-			MemoryID:        victim.ID,
-			TenantID:        tenantID,
-			EventType:       models.EventMemoryDeleted,
-			ExpectedVersion: victim.Version,
-			Payload: map[string]any{
-				"memory_type": victim.MemoryType,
-				"reason":      "deduplicated",
-				"kept_id":     keeper.ID,
-			},
-		})
+		ok, err = r.deleteMemory(ctx, victim, map[string]any{"reason": "deduplicated", "kept_id": keeper.ID})
 		if err != nil {
-			if errors.Is(err, models.ErrConflict) {
-				continue
-			}
-			return deleted, fmt.Errorf("appending dedup delete event for memory %s: %w", victim.ID, err)
-		}
-		if err := r.deps.Metadata.Delete(ctx, tenantID, victim.ID); err != nil {
-			if errors.Is(err, models.ErrNotFound) {
-				continue
-			}
 			return deleted, fmt.Errorf("deleting duplicate memory %s: %w", victim.ID, err)
 		}
-		if r.deps.Matching != nil {
-			_, err := r.deps.Matching.Enqueue(ctx, models.Task{
-				ID:        hashUUID(fmt.Sprintf("dedup-del:%s:%d", victim.ID, event.EventID)),
-				QueueName: models.QueueIndexing,
-				Payload: map[string]any{
-					"tenant_id":   tenantID,
-					"memory_id":   victim.ID,
-					"memory_type": victim.MemoryType,
-					"event_type":  models.EventMemoryDeleted,
-					"version":     event.Version,
-					"event_id":    event.EventID,
-				},
-			})
-			if err != nil {
-				return deleted, fmt.Errorf("enqueueing delete projection for duplicate memory %s: %w", victim.ID, err)
-			}
+		if !ok {
+			continue
 		}
 		deleted++
 	}

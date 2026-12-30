@@ -245,7 +245,7 @@ func TestIntegrationTaskQueueSkipLocked(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			task, err := store.ClaimNext(ctx, queueName)
+			task, err := store.ClaimNext(ctx, queueName, time.Minute)
 			if errors.Is(err, models.ErrQueueEmpty) {
 				return
 			}
@@ -269,18 +269,194 @@ func TestIntegrationTaskQueueSkipLocked(t *testing.T) {
 	if len(claimed) != len(ids) {
 		t.Fatalf("got %d claimed tasks want %d", len(claimed), len(ids))
 	}
+}
 
-	syncTaskID := testUUID()
-	if err := store.Requeue(ctx, models.Task{
-		ID:        syncTaskID,
-		QueueName: queueName,
-		Payload:   map[string]any{"sync": true},
-		CreatedAt: now,
-	}, 1, now.Add(-time.Second)); err != nil {
-		t.Fatalf("requeue sync task: %v", err)
+func newChange(tenantID string, memoryID string, eventType models.EventType, version int64, content string) models.MemoryChange {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	return models.MemoryChange{
+		Event: models.HistoryEvent{
+			MemoryID: memoryID, TenantID: tenantID, EventType: eventType, Version: version, CreatedAt: now,
+		},
+		Memory: models.Memory{
+			ID: memoryID, TenantID: tenantID, MemoryType: models.MemoryTypeProfile, Content: content,
+			Version: version, CreatedAt: now, UpdatedAt: now,
+		},
+		IndexTaskID: testUUID(),
 	}
-	retried, err := store.ClaimNext(ctx, queueName)
-	if err != nil || retried.ID != syncTaskID || retried.RetryCount != 1 {
-		t.Fatalf("unexpected retried sync task: task=%+v err=%v", retried, err)
+}
+
+func countRows(t *testing.T, store *Store, query string, args ...any) int {
+	t.Helper()
+	var count int
+	if err := store.pool.QueryRow(context.Background(), query, args...).Scan(&count); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	return count
+}
+
+func openTenant(t *testing.T) (*Store, string) {
+	t.Helper()
+	store := openIntegrationStore(t)
+	tenantID := testUUID()
+	t.Cleanup(func() { _, _ = store.WipeTenant(context.Background(), tenantID) })
+	return store, tenantID
+}
+
+func TestIntegrationCommitSavesEverythingOrNothing(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	const (
+		tenantMemories = `SELECT COUNT(*) FROM memories WHERE tenant_id = $1`
+		tenantEvents   = `SELECT COUNT(*) FROM history_events WHERE tenant_id = $1`
+		tenantTasks    = `SELECT COUNT(*) FROM task_queues WHERE payload->>'tenant_id' = $1`
+	)
+	good := newChange(tenantID, testUUID(), models.EventMemoryCreated, 1, "allergic to nuts")
+	stale := newChange(tenantID, testUUID(), models.EventMemoryUpdated, 5, "never existed")
+
+	_, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{good, stale}})
+	if !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("got %v want ErrConflict", err)
+	}
+	for _, query := range []string{tenantMemories, tenantEvents, tenantTasks} {
+		if got := countRows(t, store, query, tenantID); got != 0 {
+			t.Fatalf("rejected commit left %d rows for %q", got, query)
+		}
+	}
+
+	applied, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{good}})
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	for _, query := range []string{tenantMemories, tenantEvents, tenantTasks} {
+		if got := countRows(t, store, query, tenantID); got != 1 {
+			t.Fatalf("got %d rows want 1 for %q", got, query)
+		}
+	}
+	saved, err := store.GetByID(ctx, tenantID, good.Memory.ID)
+	if err != nil || saved.LastEventID != applied[0].Event.EventID || saved.LastEventID == 0 {
+		t.Fatalf("got memory %+v err=%v want last event %d", saved, err, applied[0].Event.EventID)
+	}
+
+	if _, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{good}}); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("replayed create: got %v want ErrConflict", err)
+	}
+	if _, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{
+		newChange(tenantID, good.Memory.ID, models.EventMemoryDeleted, 2, ""),
+	}}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{good}}); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("replayed create after delete: got %v want ErrConflict", err)
+	}
+
+	if _, err := store.WipeTenant(ctx, tenantID); err != nil {
+		t.Fatalf("wipe tenant: %v", err)
+	}
+	if got := countRows(t, store, tenantTasks, tenantID); got != 0 {
+		t.Fatalf("tenant wipe left %d tasks", got)
+	}
+}
+
+func TestIntegrationConcurrentCommitsHaveOneWinner(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	memoryID := testUUID()
+
+	for _, step := range []struct {
+		eventType models.EventType
+		version   int64
+	}{{models.EventMemoryCreated, 1}, {models.EventMemoryUpdated, 2}} {
+		const writers = 8
+		results := make(chan error, writers)
+		for range writers {
+			go func() {
+				_, err := store.Commit(ctx, models.Commit{Changes: []models.MemoryChange{
+					newChange(tenantID, memoryID, step.eventType, step.version, "racing"),
+				}})
+				results <- err
+			}()
+		}
+		winners := 0
+		for range writers {
+			err := <-results
+			if err == nil {
+				winners++
+			} else if !errors.Is(err, models.ErrConflict) {
+				t.Fatalf("%s: got %v want ErrConflict", step.eventType, err)
+			}
+		}
+		if winners != 1 {
+			t.Fatalf("%s: got %d winners want 1", step.eventType, winners)
+		}
+	}
+	if got := countRows(t, store, `SELECT COUNT(*) FROM history_events WHERE memory_id = $1`, memoryID); got != 2 {
+		t.Fatalf("got %d events want 2", got)
+	}
+}
+
+func TestIntegrationReclaimsAbandonedTasks(t *testing.T) {
+	store, tenantID := openTenant(t)
+	ctx := context.Background()
+	queueName := "int_reclaim_" + testUUID()
+	const maxRetries = 1
+	claim := func(lease time.Duration) models.Task {
+		t.Helper()
+		task, err := store.ClaimNext(ctx, queueName, lease)
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		return task
+	}
+	statusOf := func(taskID string) string {
+		t.Helper()
+		var status string
+		if err := store.pool.QueryRow(ctx, `SELECT status FROM task_queues WHERE task_id = $1`, taskID).Scan(&status); err != nil {
+			t.Fatalf("read status: %v", err)
+		}
+		return status
+	}
+	reclaim := func(lease time.Duration) {
+		t.Helper()
+		if _, err := store.ReclaimExpired(ctx, maxRetries, lease); err != nil {
+			t.Fatalf("reclaim: %v", err)
+		}
+	}
+
+	now := time.Now().UTC()
+	if err := store.Enqueue(ctx, models.Task{
+		ID: testUUID(), QueueName: queueName, Status: models.TaskStatusPending,
+		Payload:     map[string]any{"tenant_id": tenantID, "text": "keep me"},
+		AvailableAt: now.Add(-time.Hour), CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+
+	held := claim(time.Minute)
+	reclaim(time.Minute)
+	if got := statusOf(held.ID); got != "RUNNING" {
+		t.Fatalf("live task was reclaimed: status %s", got)
+	}
+	if err := store.ExtendLease(ctx, held, -time.Second); err != nil {
+		t.Fatalf("extend: %v", err)
+	}
+	reclaim(time.Minute)
+
+	second := claim(time.Minute)
+	if second.RetryCount != 1 || second.Payload["text"] != "keep me" {
+		t.Fatalf("got %+v want second attempt with its payload", second)
+	}
+	if err := store.Requeue(ctx, held, 1, now); !errors.Is(err, models.ErrTaskLost) {
+		t.Fatalf("dead worker requeue: got %v want ErrTaskLost", err)
+	}
+
+	if _, err := store.pool.Exec(ctx, `UPDATE task_queues SET lease_expires_at = NULL WHERE task_id = $1`, held.ID); err != nil {
+		t.Fatalf("simulate task claimed before upgrade: %v", err)
+	}
+	if _, err := store.pool.Exec(ctx, `UPDATE task_queues SET available_at = NOW() - INTERVAL '1 hour' WHERE task_id = $1`, held.ID); err != nil {
+		t.Fatalf("age task: %v", err)
+	}
+	reclaim(time.Minute)
+	if got := statusOf(held.ID); got != "FAILED" {
+		t.Fatalf("got status %s want FAILED once out of retries", got)
 	}
 }

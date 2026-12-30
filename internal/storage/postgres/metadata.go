@@ -13,12 +13,19 @@ import (
 )
 
 func (s *Store) Create(ctx context.Context, m models.Memory) (models.Memory, error) {
+	if err := insertMemory(ctx, s.pool, m); err != nil {
+		return models.Memory{}, err
+	}
+	return m, nil
+}
+
+func insertMemory(ctx context.Context, q querier, m models.Memory) error {
 	metadataJSON, err := marshalMap(m.Metadata)
 	if err != nil {
-		return models.Memory{}, fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
+		return fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
 	}
 
-	_, err = s.pool.Exec(ctx, `
+	_, err = q.Exec(ctx, `
 		INSERT INTO memories (
 			id, tenant_id, agent_id, namespace, memory_type, content,
 			importance, confidence, metadata, version, last_event_id,
@@ -34,9 +41,9 @@ func (s *Store) Create(ctx context.Context, m models.Memory) (models.Memory, err
 		m.CreatedAt, m.UpdatedAt, m.ExpiresAt,
 	)
 	if err != nil {
-		return models.Memory{}, fmt.Errorf("inserting memory %s: %w", m.ID, err)
+		return fmt.Errorf("inserting memory %s: %w", m.ID, err)
 	}
-	return m, nil
+	return nil
 }
 
 func (s *Store) GetByID(ctx context.Context, tenantID string, memoryID string) (models.Memory, error) {
@@ -92,11 +99,18 @@ func (s *Store) GetByIDs(ctx context.Context, tenantID string, memoryIDs []strin
 }
 
 func (s *Store) Update(ctx context.Context, m models.Memory) (models.Memory, error) {
+	if err := updateMemory(ctx, s.pool, m); err != nil {
+		return models.Memory{}, err
+	}
+	return m, nil
+}
+
+func updateMemory(ctx context.Context, q querier, m models.Memory) error {
 	metadataJSON, err := marshalMap(m.Metadata)
 	if err != nil {
-		return models.Memory{}, fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
+		return fmt.Errorf("encoding metadata for memory %s: %w", m.ID, err)
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := q.Exec(ctx, `
 		UPDATE memories
 		SET memory_type = $3,
 		    content = $4,
@@ -112,16 +126,20 @@ func (s *Store) Update(ctx context.Context, m models.Memory) (models.Memory, err
 		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID, m.UpdatedAt,
 	)
 	if err != nil {
-		return models.Memory{}, fmt.Errorf("updating memory %s: %w", m.ID, err)
+		return fmt.Errorf("updating memory %s: %w", m.ID, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return models.Memory{}, models.ErrNotFound
+		return models.ErrNotFound
 	}
-	return m, nil
+	return nil
 }
 
 func (s *Store) Delete(ctx context.Context, tenantID string, memoryID string) error {
-	tag, err := s.pool.Exec(ctx, `
+	return deleteMemory(ctx, s.pool, tenantID, memoryID)
+}
+
+func deleteMemory(ctx context.Context, q querier, tenantID string, memoryID string) error {
+	tag, err := q.Exec(ctx, `
 		DELETE FROM memories
 		WHERE tenant_id = $1 AND id = $2
 	`, tenantID, memoryID)
@@ -164,6 +182,7 @@ func (s *Store) WipeTenant(ctx context.Context, tenantID string) (int64, error) 
 		`DELETE FROM history_events WHERE tenant_id = $1`,
 		`DELETE FROM memory_links WHERE tenant_id = $1`,
 		`DELETE FROM projection_checkpoints WHERE tenant_id = $1`,
+		`DELETE FROM task_queues WHERE payload->>'tenant_id' = $1`,
 	} {
 		if _, err := tx.Exec(ctx, query, tenantID); err != nil {
 			return 0, fmt.Errorf("wiping tenant %s: %w", tenantID, err)
