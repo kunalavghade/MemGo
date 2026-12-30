@@ -104,3 +104,26 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 }
+
+func TestErrorsInsideSuccessfulResponsesAreReported(t *testing.T) {
+	store, err := New(Config{BaseURL: "http://weaviate.local:8080", Client: mockClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/batch/objects":
+			_, _ = w.Write([]byte(`[{"id":"mem-1","result":{"errors":{"error":[{"message":"wrong vector length"}]}}}]`))
+		case "/v1/graphql":
+			_, _ = w.Write([]byte(`{"errors":[{"message":"no such class"}]}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := storage.IndexSpec{TenantID: "t-1"}
+	if err := store.UpsertBatch(t.Context(), spec, []storage.VectorRecord{{MemoryID: "mem-1", Embedding: []float32{1}}}); err == nil || !strings.Contains(err.Error(), "wrong vector length") {
+		t.Errorf("upsert: got %v", err)
+	}
+	if _, err := store.Search(t.Context(), spec, storage.VectorQuery{Embedding: []float32{1}}); err == nil || !strings.Contains(err.Error(), "no such class") {
+		t.Errorf("search: got %v", err)
+	}
+}

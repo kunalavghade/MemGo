@@ -56,6 +56,13 @@ services:
       MEMGO_API_KEY: "${MEMGO_API_KEY:-}"
       MEMGO_TENANT_API_KEYS: "${MEMGO_TENANT_API_KEYS:-}"
       MEMGO_RATE_LIMIT_RPS: "${MEMGO_RATE_LIMIT_RPS:-0}"
+      MEMGO_OIDC_ISSUER: "${MEMGO_OIDC_ISSUER:-}"
+      MEMGO_OIDC_AUDIENCE: "${MEMGO_OIDC_AUDIENCE:-}"
+      MEMGO_MEMORY_QUOTA: "${MEMGO_MEMORY_QUOTA:-0}"
+      MEMGO_TENANT_MEMORY_QUOTAS: "${MEMGO_TENANT_MEMORY_QUOTAS:-}"
+      MEMGO_MASK_PII: "${MEMGO_MASK_PII:-false}"
+      MEMGO_METRICS_ADDR: ":9102"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,6 +144,32 @@ services:
     ports:
       - "${NEO4J_PORT:-7474}:7474"
       - "${NEO4J_BOLT_PORT:-7687}:7687"
+
+  prometheus:
+    profiles: ["observability", "all"]
+    image: prom/prometheus:v3.1.0
+    ports:
+      - "${PROMETHEUS_PORT:-9091}:9090"
+    volumes:
+      - ../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    profiles: ["observability", "all"]
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  jaeger:
+    profiles: ["observability", "all"]
+    image: jaegertracing/all-in-one:1.64.0
+    ports:
+      - "127.0.0.1:${JAEGER_PORT:-16686}:16686"
 
 volumes:
   pgdata:

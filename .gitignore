@@ -10,3 +10,8 @@ llmcpp/models/
 *.gguf
 benchmarks/data/
 benchmarks/reports/
+__pycache__/
+*.egg-info/
+.venv/
+node_modules/
+pkg/sdk-java/target/

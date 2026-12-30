@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	maxIDLength      = 128
 	DriverName       = "milvus"
 	defaultBatchMax  = 512
 	defaultTimeout   = 10 * time.Second
@@ -130,6 +131,10 @@ func (s *Store) EnsureIndex(ctx context.Context, spec storage.IndexSpec) error {
 			"metricType":     milvusMetric(spec.Metric),
 			"idType":         "VarChar",
 			"autoID":         false,
+			"params": map[string]any{
+				"max_length":       maxIDLength,
+				"consistencyLevel": "Strong",
+			},
 		}
 		if err := s.doJSON(ctx, "/v2/vectordb/collections/create", createBody, &apiStatusResponse{}); err != nil {
 			return fmt.Errorf("milvus creating collection %s: %w", name, err)
@@ -225,7 +230,11 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"limit":          limit,
 		"outputFields":   []string{"id"},
 	}
-	if expr := buildFilterExpr(spec, query.Scope.Metadata); expr != "" {
+	expr, err := buildFilterExpr(spec, query.Scope.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if expr != "" {
 		body["filter"] = expr
 	}
 
@@ -329,7 +338,7 @@ func distanceToScore(metric storage.DistanceMetric, distance float64) float64 {
 	return distance
 }
 
-func buildFilterExpr(spec storage.IndexSpec, filter map[string]any) string {
+func buildFilterExpr(spec storage.IndexSpec, filter map[string]any) (string, error) {
 	clauses := make([]string, 0, len(filter)+1)
 	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
 		clauses = append(clauses, fmt.Sprintf("tenant_id == %q", spec.TenantID))
@@ -337,10 +346,12 @@ func buildFilterExpr(spec storage.IndexSpec, filter map[string]any) string {
 	for k, v := range filter {
 		switch typed := v.(type) {
 		case string:
-			clauses = append(clauses, fmt.Sprintf("%s == %q", k, typed))
+			clauses = append(clauses, fmt.Sprintf("$meta[%q] == %q", k, typed))
+		case bool, int, int64, float64:
+			clauses = append(clauses, fmt.Sprintf("$meta[%q] == %v", k, typed))
 		default:
-			clauses = append(clauses, fmt.Sprintf("%s == %v", k, typed))
+			return "", fmt.Errorf("milvus cannot filter %q by a %T: %w", k, v, models.ErrInvalidInput)
 		}
 	}
-	return strings.Join(clauses, " && ")
+	return strings.Join(clauses, " && "), nil
 }

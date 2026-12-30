@@ -1,0 +1,26 @@
+{
+  "name": "memgo-sdk",
+  "version": "0.3.0",
+  "description": "TypeScript client and AI SDK tools for MemGo, an open-source AI memory layer",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kunalavghade/MemGo.git",
+    "directory": "pkg/sdk-ts"
+  },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./ai-sdk": { "types": "./dist/ai-sdk.d.ts", "default": "./dist/ai-sdk.js" }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": { "ai": ">=5" },
+  "peerDependenciesMeta": { "ai": { "optional": true } },
+  "devDependencies": { "@types/node": "^22.0.0", "ai": ">=5", "typescript": "^5.7.0" }
+}

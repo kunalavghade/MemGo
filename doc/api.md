@@ -7,7 +7,7 @@ All memory endpoints scope data by tenant via `X-Tenant-ID` header (or `tenant_i
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
 | `GET` | `/healthz` | Liveness check (`{"status":"ok"}`) |
-| `GET` | `/readyz` | Readiness check (`{"status":"ready"}`) |
+| `GET` | `/readyz` | Readiness check, `503` when Postgres is unreachable |
 | `GET` | `/metrics` | Prometheus text exposition (`0.0.4`) |
 | `POST` | `/v1/memories` | Append `MemoryCreated`, persist row, enqueue projection (`201 Created`) |
 | `GET` | `/v1/memories/{id}` | Fetch canonical memory (`200 OK` / `404 Not Found`) |
@@ -16,6 +16,7 @@ All memory endpoints scope data by tenant via `X-Tenant-ID` header (or `tenant_i
 | `PATCH` | `/v1/memories/{id}` | Optimistic update requiring `expected_version` (`200 OK` / `409 Conflict`) |
 | `DELETE` | `/v1/memories/{id}` | Append `MemoryDeleted`, delete row, enqueue delete projection (`200 OK`) |
 | `POST` | `/v1/memories/{id}/feedback` | Record whether a memory was helpful, which moves its ranking (`200 OK`) |
+| `GET` | `/v1/tenants/{tenant_id}/usage` | Stored memories and the quota (`200 OK`) |
 | `DELETE` | `/v1/tenants/{tenant_id}` | GDPR wipe of all memories, events, links, and checkpoints for a tenant (`200 OK`) |
 | `POST` | `/v1/memories/extract` | Enqueue async LLM extraction task (`202 Accepted`) |
 | `POST` | `/v1/memories/search` | Hybrid vector, keyword, session and graph search (`200 OK`) |
@@ -104,7 +105,15 @@ results, err := client.Search(ctx, sdk.SearchRequest{
 | `MEMGO_HTTP_ADDR` | `:8080` | HTTP listen address |
 | `MEMGO_GRPC_ADDR` | `:9090` | Reserved gRPC listen address |
 | `MEMGO_API_KEY` | empty | When set, protects `/v1/*` via `Authorization: Bearer` or `X-API-Key` |
-| `MEMGO_TENANT_API_KEYS` | empty | Per-tenant key bindings `tenantA:keyA,tenantB:keyB` (`403` on tenant mismatch) |
+| `MEMGO_TENANT_API_KEYS` | empty | Per-tenant key bindings `tenantA:keyA,tenantB:keyB:reader` (`403` on tenant mismatch) |
+| `MEMGO_OIDC_ISSUER`, `MEMGO_OIDC_AUDIENCE` | empty | Accept JWTs from this issuer for this audience. See [security.md](security.md) for claim settings |
+| `MEMGO_TLS_CERT_FILE`, `MEMGO_TLS_KEY_FILE` | empty | Serve HTTPS and gRPC over TLS |
+| `MEMGO_TLS_CLIENT_CA_FILE` | empty | Require a client certificate from this authority |
+| `MEMGO_MEMORY_QUOTA` | `0` | Memories each tenant may store, `0` for no limit (`507` when full) |
+| `MEMGO_TENANT_MEMORY_QUOTAS` | empty | Per-tenant limits `tenantA:50000,tenantB:1000` |
+| `MEMGO_MASK_PII` | `false` | Mask personal data before storing |
+| `MEMGO_METRICS_ADDR` | empty | Extra address for `/metrics` and `/healthz`, for workers |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Export traces over OTLP/HTTP |
 | `DATABASE_URL` | empty | Enables PostgreSQL; falls back to in-memory store when empty |
 | `VECTOR_STORE_PROVIDER` | `pgvector` (when DB set) | `pgvector`, `chromadb` (`-tags chromadb`), `qdrant` (`-tags qdrant`) |
 | `CHROMADB_URL` | empty | Required when `VECTOR_STORE_PROVIDER=chromadb` |

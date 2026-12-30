@@ -401,7 +401,7 @@ func TestServerAPIKeyAuth(t *testing.T) {
 	srv := frontend.NewServer(frontend.Dependencies{
 		Metadata: store,
 		History:  history.NewService(store),
-		APIKey:   "top-secret",
+		Auth:     mustAuth(t, "top-secret", ""),
 	})
 	handler := srv.Handler()
 

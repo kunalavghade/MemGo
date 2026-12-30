@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"maps"
 	"time"
 )
 
@@ -41,6 +42,12 @@ const (
 	QueueReflection = "reflection_queue"
 	QueueConflict   = "conflict_queue"
 )
+
+func Queues() []string {
+	return []string{QueueIndexing, QueueExtraction, QueueReflection, QueueConflict}
+}
+
+const payloadTraceparent = "traceparent"
 
 type TaskStatus string
 
@@ -121,6 +128,22 @@ type Task struct {
 	CreatedAt   time.Time      `json:"created_at"`
 }
 
+func (t Task) WithTrace(traceparent string) Task {
+	if traceparent == "" {
+		return t
+	}
+	payload := make(map[string]any, len(t.Payload)+1)
+	maps.Copy(payload, t.Payload)
+	payload[payloadTraceparent] = traceparent
+	t.Payload = payload
+	return t
+}
+
+func (t Task) Traceparent() string {
+	traceparent, _ := t.Payload[payloadTraceparent].(string)
+	return traceparent
+}
+
 func (t Task) WithDefaults(now time.Time) Task {
 	if t.Status == "" {
 		t.Status = TaskStatusPending
@@ -132,6 +155,12 @@ func (t Task) WithDefaults(now time.Time) Task {
 		t.AvailableAt = t.CreatedAt
 	}
 	return t
+}
+
+type QueueDepth struct {
+	Queue  string
+	Status TaskStatus
+	Tasks  int64
 }
 
 type Edge struct {

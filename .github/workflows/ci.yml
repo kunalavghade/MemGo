@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -44,13 +47,24 @@ jobs:
           go build -o /tmp/memgo ./cmd/memgo
           go build -tags chromadb,qdrant,milvus,neo4j,pinecone,weaviate -o /tmp/memgo-all ./cmd/memgo
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.6
+
   helm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
       - name: Lint Helm chart
-        run: helm lint deployments/helm/memgo
+        run: make helm-lint helm-template
 
   sdks:
     runs-on: ubuntu-latest
@@ -62,7 +76,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test Python SDK
-        run: python3 -m unittest discover -s pkg/sdk-python -v
-      - name: Test TypeScript SDK
-        run: node --test pkg/sdk-ts/index.test.ts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Test Python SDK with every framework adapter
+        run: |
+          pip install -e "pkg/sdk-python[langchain,llama-index,autogen]"
+          PYTHONPATH=pkg/sdk-python python3 -m unittest discover -s pkg/sdk-python/tests -v
+      - name: Test benchmarks
+        run: python3 -m unittest discover -s benchmarks -v
+      - name: Test and build TypeScript SDK
+        working-directory: pkg/sdk-ts
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Test Java SDK
+        run: make test-java

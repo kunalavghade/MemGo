@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest request or command that shows the problem. Remove keys and personal data.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MemGo version or commit
+    validations:
+      required: true
+  - type: input
+    id: stores
+    attributes:
+      label: Vector store, graph store and embedding model
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text

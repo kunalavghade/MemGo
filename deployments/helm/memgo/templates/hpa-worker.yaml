@@ -1,3 +1,6 @@
+{{- if and .Values.worker.autoscaling.enabled .Values.worker.autoscaling.queue.enabled }}
+{{- fail "enable either worker.autoscaling.enabled (CPU) or worker.autoscaling.queue.enabled (KEDA), not both" }}
+{{- end }}
 {{- if .Values.worker.autoscaling.enabled }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

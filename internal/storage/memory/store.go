@@ -24,6 +24,7 @@ type Store struct {
 	docs        map[string]models.LexicalDoc
 	edges       map[string][]models.Edge
 	checkpoints map[string]int64
+	quotas      models.Quotas
 }
 
 func NewStore() *Store {

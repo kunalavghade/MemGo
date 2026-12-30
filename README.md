@@ -30,9 +30,11 @@ Most AI memory stacks force you to babysit **Kafka + Redis + Celery + a Vector D
 - **Multi-Tenant Profile Routing** — Route by `(tenant_id, memory_type)` using `MEMGO_STORAGE_CONFIG` with per-profile circuit breakers and zero-downtime `memgo backfill`.
 - **Local-First AI** — Built-in `llmcpp/` client speaks `/v1/embeddings` and `/v1/chat/completions` for offline **Ollama** or **`llama.cpp`** runs (separate embedding and chat models supported).
 - **Hybrid Scatter-Gather Search** — Vector and BM25 keyword scores are fused, then lifted by neighbouring turns of the same session, graph links, `importance`, `confidence`, `recency`, access frequency and user feedback, plus optional cross-encoder `/v1/rerank` and graceful `degraded_stores` responses.
-- **Built-In Dashboard & Observability** — Embedded dark-mode UI at `GET /` (zero Node/React build step), Prometheus `/metrics`, `MEMGO_API_KEY` auth, and per-tenant token-bucket rate limiting.
+- **Built-In Dashboard & Observability** — Embedded dark-mode UI at `GET /` (zero Node/React build step), Prometheus metrics, OpenTelemetry traces and a ready Grafana dashboard ([docs](doc/observability.md)).
+- **Access Control** — API keys or OIDC tokens with reader, writer and admin roles, agent and namespace limits, client certificates, quotas, rate limits and optional PII masking ([docs](doc/security.md)).
+- **Agent Framework Adapters** — LangChain and LangGraph, LlamaIndex, AutoGen, Vercel AI SDK and Mastra.
 - **MCP Server** — `memgo mcp` gives Claude, Cursor and other MCP clients long-term memory backed by your own database.
-- **Zero-Dependency SDKs** — Official clients for **Go**, **Python**, and **TypeScript**.
+- **Small SDKs** — Official clients for **Go**, **Python**, **TypeScript** and **Java**.
 
 ---
 
@@ -158,7 +160,7 @@ Measured with `go test -bench=. -benchmem -benchtime=500ms` on **Apple M4 Pro**:
 | Layer | Built-in Default | Pluggable Drivers (Build Tag) | Live Container Verified |
 | :--- | :--- | :--- | :---: |
 | **Canonical DB & Queues** | PostgreSQL (`pgx/v5`) | — | Yes |
-| **Vector Store** | `pgvector` (HNSW) | `chromadb`, `qdrant` (`int8`), `milvus`, `pinecone`, `weaviate` | `pgvector`, `chromadb`, `qdrant` |
+| **Vector Store** | `pgvector` (HNSW) | `chromadb`, `qdrant` (`int8`), `milvus`, `pinecone`, `weaviate` | `pgvector`, `chromadb`, `qdrant`, `milvus` |
 | **Lexical Store** | PostgreSQL `tsvector` | — | Yes |
 | **Graph Store** | PostgreSQL `memory_links` (CTE) | `neo4j` (Query API v2) | `postgres_links`, `neo4j` |
 | **Embeddings / LLM** | — | `internal/llm/` (`openai`, `llamacpp`, `ollama`, `gemini`, `cohere`, `huggingface`) | Unit-tested |
@@ -169,6 +171,8 @@ Measured with `go test -bench=. -benchmem -benchtime=500ms` on **Apple M4 Pro**:
 This release rewrites the `memories` and `memory_embeddings` tables on first start. Back up the database, stop every older MemGo process, then start the new version; searches and writes wait until the rewrite ends. Existing embeddings keep working. Older memories have no `session_id`, so they get the faster search and better ranking but not the session boost.
 
 If an older version lost memories in a crash, `memgo repair --tenant=<tenant-uuid>` restores them from the event history and retries failed tasks.
+
+Things to check when upgrading from 0.2: gRPC callers must now send their own API key; a tenant key can no longer name another tenant in the request body; and a malformed `MEMGO_TENANT_API_KEYS` entry stops start-up. Milvus collections could not be created before 0.3, so run `memgo backfill` if you had selected Milvus.
 
 Zero-downtime profile migration:
 
@@ -182,11 +186,12 @@ MEMGO_STORAGE_CONFIG=deployments/docker/storage-profiles.example.json \
 
 ## 🧰 SDKs
 
-All three official SDKs are **zero-dependency** and cover `create`, `get`, `update`, `delete`, `history`, `link`, `extractAsync`, `feedback`, and `search`:
+The Go, Python and TypeScript SDKs have **no dependencies**; Java uses Jackson. They cover `create`, `get`, `update`, `delete`, `history`, `link`, `extractAsync`, `feedback`, `usage`, and `search`.
 
 - **Go** — [`pkg/sdk/`](pkg/sdk/client.go)
-- **Python** — [`pkg/sdk-python/`](pkg/sdk-python/memgo.py) (`urllib.request`, Python 3.8+)
-- **TypeScript** — [`pkg/sdk-ts/`](pkg/sdk-ts/index.ts) (native `fetch`, Node 22+ / Bun / Deno / browser)
+- **Python** — [`pkg/sdk-python/`](pkg/sdk-python/README.md) (Python 3.9+, with LangChain, LlamaIndex and AutoGen adapters)
+- **TypeScript** — [`pkg/sdk-ts/`](pkg/sdk-ts/README.md) (native `fetch`, with AI SDK and Mastra tools)
+- **Java** — [`pkg/sdk-java/`](pkg/sdk-java/README.md) (Java 17+)
 
 ```go
 client, _ := sdk.NewClient(sdk.Options{
@@ -214,6 +219,8 @@ results, _ := client.Search(ctx, sdk.SearchRequest{
 | [doc/architecture.md](doc/architecture.md) | System deep dive, 4 internal subsystems, 20-phase roadmap, learning path |
 | [doc/storage-architecture.md](doc/storage-architecture.md) | Event-driven projections, Go store interfaces, capabilities, zero-downtime migrations |
 | [doc/api.md](doc/api.md) | Every HTTP endpoint, `curl` examples, Go SDK snippet, and complete env var reference |
+| [doc/security.md](doc/security.md) | API keys, OIDC tokens, roles, TLS, quotas and PII masking |
+| [doc/observability.md](doc/observability.md) | Metrics, traces, Grafana and queue-based scaling |
 | [doc/testing.md](doc/testing.md) | Unit tests, benchmarks, live Postgres/ChromaDB/Qdrant/Neo4j smoke tests, `make run-full` |
 | [doc/docker.md](doc/docker.md) | Complete Docker Compose profiles, `llamacpp`/`ollama` auto-pull, auth, and standalone builds |
 | [doc/roadmap.md](doc/roadmap.md) | High-level roadmap, schema overview, and deployment summary |
@@ -227,27 +234,34 @@ memgo/
 ├── cmd/memgo/            CLI entrypoint (start, backfill, repair, mcp) & build-tag driver registration
 ├── doc/                  Architecture, storage, API, testing & roadmap docs
 ├── internal/
+│   ├── auth/             API keys, OIDC tokens, roles & scopes
 │   ├── config/           Environment loader & validation
 │   ├── frontend/         HTTP API, hybrid search, reranker, rate limiter, UI & metrics
 │   ├── history/          Append-only event sourcing with optimistic concurrency
 │   ├── matching/         Durable SKIP LOCKED task queues, worker wake-up & lease recovery
 │   ├── mcp/              Model Context Protocol server over stdio
+│   ├── metrics/          Prometheus metrics
 │   ├── models/           Domain structs, queue/event constants & sentinel errors
+│   ├── redact/           PII masking
 │   ├── storage/          Interfaces, registry, router, pool, circuit breaker & migrations
 │   │   ├── graph/        neo4j driver
 │   │   ├── memory/       In-memory dev store & benchmarks
 │   │   ├── postgres/     pgx/v5 repositories (pgvector, tsvector, CTE links, SKIP LOCKED)
 │   │   └── vector/       chromadb, qdrant & milvus drivers
+│   ├── telemetry/        OpenTelemetry tracing
+│   ├── tlsconfig/        TLS & client certificates
 │   └── worker/           Runner, Projector, Extractor (dedup), ConflictResolver & Reflector
 ├── llmcpp/               Local llama.cpp / Ollama HTTP client
 ├── pkg/
 │   ├── sdk/              Go SDK
-│   ├── sdk-python/       Python SDK
+│   ├── sdk-java/         Java SDK
+│   ├── sdk-python/       Python SDK & framework adapters
 │   └── sdk-ts/           TypeScript SDK
 ├── scripts/              start.sh, setup-llm.sh, e2e.sh, bench.sh, simulate.sh
 ├── deployments/
 │   ├── docker/           Dockerfile, docker-compose.yml, smoke overlay & sample config
-│   └── helm/memgo/       Kubernetes Helm chart (frontend, worker, HPA)
+│   ├── helm/memgo/       Kubernetes Helm chart (frontend, worker, HPA, KEDA)
+│   └── observability/    Prometheus config & Grafana dashboard
 └── Makefile
 ```
 
@@ -257,13 +271,13 @@ memgo/
 
 - **Docker Compose:** `deployments/docker/docker-compose.yml` (`pgvector/pgvector:pg16` + `memgo`)
 - **Kubernetes Helm:** `helm install memgo deployments/helm/memgo` (independent `frontend` & `worker` scaling + HPA)
-- **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `gofmt`, `go vet`, `-race` unit tests, live `pgvector` integration tests, Python & TS SDK tests, full driver builds, and `helm lint`.
+- **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `gofmt`, `go vet`, `-race` unit tests, live `pgvector` integration tests, Python, TypeScript & Java SDK tests, `golangci-lint`, full driver builds, and `helm lint`.
 
 ---
 
 ## 🤝 Contributing
 
-Contributions, benchmarks, and new storage drivers are welcome! Run `make fmt && make vet && make test` before opening a PR.
+Contributions, benchmarks and new storage drivers are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 📄 License
 

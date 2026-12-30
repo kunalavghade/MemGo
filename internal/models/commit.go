@@ -4,6 +4,7 @@ type MemoryChange struct {
 	Event       HistoryEvent
 	Memory      Memory
 	IndexTaskID string
+	Traceparent string
 }
 
 type Commit struct {
@@ -22,16 +23,14 @@ func (c MemoryChange) IndexTask() (Task, bool) {
 	if c.IndexTaskID == "" {
 		return Task{}, false
 	}
-	return Task{
-		ID:        c.IndexTaskID,
-		QueueName: QueueIndexing,
-		Payload: map[string]any{
-			"tenant_id":   c.Memory.TenantID,
-			"memory_id":   c.Memory.ID,
-			"memory_type": c.Memory.MemoryType,
-			"event_type":  c.Event.EventType,
-			"version":     c.Event.Version,
-			"event_id":    c.Event.EventID,
-		},
-	}.WithDefaults(c.Event.CreatedAt), true
+	payload := map[string]any{
+		"tenant_id":   c.Memory.TenantID,
+		"memory_id":   c.Memory.ID,
+		"memory_type": c.Memory.MemoryType,
+		"event_type":  c.Event.EventType,
+		"version":     c.Event.Version,
+		"event_id":    c.Event.EventID,
+	}
+	task := Task{ID: c.IndexTaskID, QueueName: QueueIndexing, Payload: payload}
+	return task.WithTrace(c.Traceparent).WithDefaults(c.Event.CreatedAt), true
 }

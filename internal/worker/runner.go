@@ -7,14 +7,26 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/kunalavghade/MemGo/internal/matching"
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/internal/telemetry"
 )
 
 const (
 	ackTimeout             = 5 * time.Second
 	leaseRenewalsPerPeriod = 3
+
+	outcomeCompleted   = "completed"
+	outcomeFailed      = "failed"
+	outcomeRetried     = "retried"
+	outcomeInterrupted = "interrupted"
 )
+
+type TaskObserver interface {
+	RecordTask(queue string, outcome string, duration time.Duration)
+}
 
 type Handler func(ctx context.Context, task models.Task) error
 
@@ -24,6 +36,7 @@ type Options struct {
 	MaxRetries  int
 	BaseBackoff time.Duration
 	Logger      *slog.Logger
+	Observer    TaskObserver
 }
 
 type Runner struct {
@@ -130,23 +143,35 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 }
 
 func (r *Runner) execute(ctx context.Context, taskCtx context.Context, task models.Task, handler Handler) {
-	err := handler(taskCtx, task)
+	start := time.Now()
+	spanCtx, span := telemetry.Start(telemetry.Continue(taskCtx, task.Traceparent()), "task "+task.QueueName,
+		attribute.String("memgo.task_id", task.ID), attribute.Int("memgo.retry", task.RetryCount))
+	err := handler(spanCtx, task)
+	telemetry.End(span, err)
+	outcome := r.settle(ctx, task, err)
+	if r.opts.Observer != nil {
+		r.opts.Observer.RecordTask(task.QueueName, outcome, time.Since(start))
+	}
+}
+
+func (r *Runner) settle(ctx context.Context, task models.Task, err error) string {
 	if err == nil {
 		r.complete(ctx, task)
-		return
+		return outcomeCompleted
 	}
 	if ctx.Err() != nil {
 		r.requeue(ctx, task, task.RetryCount, time.Now().UTC())
-		return
+		return outcomeInterrupted
 	}
 	if errors.Is(err, models.ErrNonRetryable) || task.RetryCount >= r.opts.MaxRetries {
 		r.fail(ctx, task, err)
-		return
+		return outcomeFailed
 	}
 
 	nextRetry := task.RetryCount + 1
 	delay := r.opts.BaseBackoff * time.Duration(1<<(nextRetry-1))
 	r.requeue(ctx, task, nextRetry, time.Now().UTC().Add(delay))
+	return outcomeRetried
 }
 
 func (r *Runner) complete(ctx context.Context, task models.Task) {

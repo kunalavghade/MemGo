@@ -15,3 +15,6 @@ spec:
     - name: http
       port: {{ .Values.frontend.port }}
       targetPort: http
+    - name: grpc
+      port: {{ .Values.frontend.grpcPort }}
+      targetPort: grpc

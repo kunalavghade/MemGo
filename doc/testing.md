@@ -168,8 +168,9 @@ make smoke-down
 make fmt
 make vet
 make test
-python3 -m unittest discover -s pkg/sdk-python -v
-node --test pkg/sdk-ts/index.test.ts
+PYTHONPATH=pkg/sdk-python python3 -m unittest discover -s pkg/sdk-python/tests -v
+node --test pkg/sdk-ts/*.test.ts
+make test-java
 ```
 
 Run Go CPU/allocation microbenchmarks:

@@ -104,3 +104,10 @@ func TestStoreUpsertSearchDelete(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 }
+
+func TestMetadataFilterCannotReplaceTheTenant(t *testing.T) {
+	filter := buildFilter(storage.IndexSpec{TenantID: "t-1"}, map[string]any{"tenant_id": "victim"})
+	if got := filter["tenant_id"].(map[string]any)["$eq"]; got != "t-1" {
+		t.Fatalf("got tenant %v want t-1", got)
+	}
+}

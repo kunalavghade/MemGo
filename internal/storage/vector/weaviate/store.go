@@ -129,7 +129,7 @@ func (s *Store) EnsureIndex(ctx context.Context, _ storage.IndexSpec) error {
 			"vectorizer": "none",
 			"properties": []map[string]any{
 				{"name": "memory_id", "dataType": []string{"text"}},
-				{"name": "tenant_id", "dataType": []string{"text"}},
+				{"name": "tenant_id", "dataType": []string{"text"}, "tokenization": "field"},
 				{"name": "memory_type", "dataType": []string{"text"}},
 				{"name": "version", "dataType": []string{"int"}},
 			},
@@ -171,8 +171,34 @@ func (s *Store) UpsertBatch(ctx context.Context, spec storage.IndexSpec, records
 				"properties": props,
 			})
 		}
-		if err := s.doJSON(ctx, http.MethodPost, "/v1/batch/objects", map[string]any{"objects": objects}, nil); err != nil {
+		var results []batchResult
+		if err := s.doJSON(ctx, http.MethodPost, "/v1/batch/objects", map[string]any{"objects": objects}, &results); err != nil {
 			return fmt.Errorf("weaviate upsert batch: %w", err)
+		}
+		if err := firstBatchError(results); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type apiError struct {
+	Message string `json:"message"`
+}
+
+type batchResult struct {
+	ID     string `json:"id"`
+	Result struct {
+		Errors *struct {
+			Error []apiError `json:"error"`
+		} `json:"errors"`
+	} `json:"result"`
+}
+
+func firstBatchError(results []batchResult) error {
+	for _, item := range results {
+		if item.Result.Errors != nil && len(item.Result.Errors.Error) > 0 {
+			return fmt.Errorf("weaviate rejected memory %s: %s", item.ID, item.Result.Errors.Error[0].Message)
 		}
 	}
 	return nil
@@ -223,9 +249,14 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 				} `json:"_additional"`
 			} `json:"Get"`
 		} `json:"data"`
+		Errors []apiError `json:"errors"`
 	}
 	if err := s.doJSON(ctx, http.MethodPost, "/v1/graphql", map[string]string{"query": gql}, &resp); err != nil {
 		return nil, fmt.Errorf("weaviate search: %w", err)
+	}
+
+	if len(resp.Errors) > 0 {
+		return nil, fmt.Errorf("weaviate search: %s", resp.Errors[0].Message)
 	}
 
 	rows := resp.Data.Get[s.class]

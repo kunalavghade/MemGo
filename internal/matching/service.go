@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/internal/telemetry"
 )
 
 type TaskRepository interface {
@@ -80,7 +81,7 @@ func (s *Service) Enqueue(ctx context.Context, task models.Task) (bool, error) {
 		return false, fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
 	}
 	now := s.now()
-	task = task.WithDefaults(now)
+	task = task.WithTrace(telemetry.Traceparent(ctx)).WithDefaults(now)
 	if err := s.repo.Enqueue(ctx, task); err != nil {
 		return false, fmt.Errorf("persisting task %s: %w", task.ID, err)
 	}
