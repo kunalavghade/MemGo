@@ -7,9 +7,13 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/kunalavghade/MemGo/internal/auth"
 	"github.com/kunalavghade/MemGo/internal/frontend"
 	"github.com/kunalavghade/MemGo/internal/grpcapi"
 	"github.com/kunalavghade/MemGo/internal/history"
@@ -46,7 +50,7 @@ func TestGRPCMemoryServiceLifecycle(t *testing.T) {
 	})
 
 	lis := bufconn.Listen(1 << 20)
-	grpcSrv := grpcapi.NewGRPCServer(httpSrv.Handler(), "", 5*time.Second)
+	grpcSrv := grpcapi.NewGRPCServer(httpSrv.Handler(), 5*time.Second)
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(grpcSrv.Stop)
 
@@ -110,5 +114,25 @@ func TestGRPCMemoryServiceLifecycle(t *testing.T) {
 		ID:       created.ID,
 	}, &del); err != nil || !del.Deleted {
 		t.Fatalf("delete rpc: deleted=%v err=%v", del.Deleted, err)
+	}
+}
+
+func TestGRPCRequiresTheCallersOwnCredential(t *testing.T) {
+	authenticator, err := auth.New("top-secret", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := memory.NewStore()
+	httpSrv := frontend.NewServer(frontend.Dependencies{Metadata: store, History: history.NewService(store), Auth: authenticator})
+	defer httpSrv.Close()
+	service := grpcapi.NewHTTPProxyServer(httpSrv.Handler(), 5*time.Second)
+	request := &grpcapi.CreateMemoryRequest{TenantID: "t-1", Content: "tea"}
+
+	if _, err := service.CreateMemory(context.Background(), request); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("call without a key: got %v want Unauthenticated", err)
+	}
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer top-secret"))
+	if _, err := service.CreateMemory(ctx, request); err != nil {
+		t.Fatalf("call with a key: %v", err)
 	}
 }

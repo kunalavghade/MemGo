@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,5 +101,28 @@ func TestConfigValidate(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadFromEnvReportsEveryBadValue(t *testing.T) {
+	bad := map[string]string{
+		"MEMGO_TASK_RECHECK_INTERVAL": "soon",
+		"MEMGO_MAX_RETRIES":           "many",
+		"MEMGO_MASK_PII":              "perhaps",
+		"MEMGO_TENANT_MEMORY_QUOTAS":  "tenant-without-limit",
+		"MEMGO_OIDC_ISSUER":           "https://issuer.example",
+		"MEMGO_TLS_CLIENT_CA_FILE":    "ca.pem",
+	}
+	for key, value := range bad {
+		t.Setenv(key, value)
+	}
+	_, err := LoadFromEnv()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{"MEMGO_TASK_RECHECK_INTERVAL", "MEMGO_MAX_RETRIES", "MEMGO_MASK_PII", "tenant-without-limit", "MEMGO_OIDC_AUDIENCE", "MEMGO_TLS_CLIENT_CA_FILE"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %s: %v", want, err)
+		}
 	}
 }

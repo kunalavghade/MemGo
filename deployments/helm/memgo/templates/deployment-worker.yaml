@@ -6,7 +6,9 @@ metadata:
     {{- include "memgo.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
+  {{- if not (or .Values.worker.autoscaling.enabled .Values.worker.autoscaling.queue.enabled) }}
   replicas: {{ .Values.worker.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "memgo.name" . }}
@@ -14,6 +16,8 @@ spec:
       app.kubernetes.io/component: worker
   template:
     metadata:
+      annotations:
+        {{- include "memgo.metricsAnnotations" . | nindent 8 }}
       labels:
         {{- include "memgo.labels" . | nindent 8 }}
         app.kubernetes.io/component: worker
@@ -23,13 +27,24 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["start", "--role=worker"]
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 180
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
           env:
             - name: MEMGO_WORKER_CONCURRENCY
               value: {{ .Values.worker.concurrency | quote }}
-            {{- range $k, $v := .Values.env }}
-            - name: {{ $k }}
-              value: {{ $v | quote }}
-            {{- end }}
+            {{- include "memgo.env" . | nindent 12 }}
           {{- if .Values.secretRefName }}
           envFrom:
             - secretRef:

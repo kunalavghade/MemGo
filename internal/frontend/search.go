@@ -8,6 +8,7 @@ import (
 
 	"github.com/kunalavghade/MemGo/internal/models"
 	"github.com/kunalavghade/MemGo/internal/storage"
+	"github.com/kunalavghade/MemGo/internal/telemetry"
 )
 
 const (
@@ -64,13 +65,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.TenantID == "" {
-		req.TenantID = r.Header.Get(headerTenantID)
+	target, err := resolveOwner(r, owner{tenantID: req.TenantID, agentID: req.AgentID, namespace: req.Namespace})
+	if err != nil {
+		s.writeServiceError(w, r, err)
+		return
 	}
+	req.TenantID, req.AgentID, req.Namespace = target.tenantID, target.agentID, target.namespace
 	if req.TenantID == "" || (req.Query == "" && len(req.Embedding) == 0) {
 		writeError(w, http.StatusBadRequest, "tenant_id and query or embedding are required")
 		return
 	}
+	req.Query = s.deps.Masker.Mask(req.Query)
 	if req.Limit <= 0 {
 		req.Limit = defaultLimit
 	}
@@ -91,14 +96,18 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) search(ctx context.Context, req searchRequest) ([]models.RankedMemory, []string, error) {
-	hits, degraded := s.retrieve(ctx, req)
+	retrieveCtx, retrieving := telemetry.Start(ctx, "search.retrieve")
+	hits, degraded := s.retrieve(retrieveCtx, req)
+	telemetry.End(retrieving, nil)
 	fused := fuseHits(hits.vector, hits.lexical)
 	if len(fused) == 0 {
 		return []models.RankedMemory{}, degraded, nil
 	}
 
 	seeds := fused.top(req.seedLimit())
-	degraded = append(degraded, s.expand(ctx, req, fused, seeds)...)
+	expandCtx, expanding := telemetry.Start(ctx, "search.expand")
+	degraded = append(degraded, s.expand(expandCtx, req, fused, seeds)...)
+	telemetry.End(expanding, nil)
 
 	items, err := s.loadCandidates(ctx, req, fused, seeds)
 	if err != nil {

@@ -138,7 +138,7 @@ func TestStoreLifecycleAndCaching(t *testing.T) {
 	if len(hits) != 2 || hits[0].MemoryID != "mem-1" || hits[0].Source != "vector:milvus" {
 		t.Fatalf("unexpected hits: %+v", hits)
 	}
-	if !strings.Contains(gotFilter, `tenant_id == "t-1"`) || !strings.Contains(gotFilter, `memory_type == "semantic"`) {
+	if !strings.Contains(gotFilter, `tenant_id == "t-1"`) || !strings.Contains(gotFilter, `$meta["memory_type"] == "semantic"`) {
 		t.Fatalf("unexpected filter expr: %q", gotFilter)
 	}
 
@@ -162,5 +162,19 @@ func TestStoreSurfacesMilvusErrorCode(t *testing.T) {
 	err = store.EnsureIndex(context.Background(), storage.IndexSpec{ModelID: "m", Dimensions: 2})
 	if err == nil || !strings.Contains(err.Error(), "code 101") {
 		t.Fatalf("got error %v want milvus error code 101", err)
+	}
+}
+
+func TestFilterKeysCannotEscapeTheTenantCondition(t *testing.T) {
+	spec := storage.IndexSpec{TenantID: "t-1"}
+	expr, err := buildFilterExpr(spec, map[string]any{`x"] == 1 || tenant_id != "`: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `tenant_id == "t-1" && $meta["x\"] == 1 || tenant_id != \""] == "y"`; expr != want {
+		t.Fatalf("got %s want %s", expr, want)
+	}
+	if _, err := buildFilterExpr(spec, map[string]any{"x": []any{"y"}}); !errors.Is(err, models.ErrInvalidInput) {
+		t.Fatalf("got %v want ErrInvalidInput", err)
 	}
 }

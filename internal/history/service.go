@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kunalavghade/MemGo/internal/models"
+	"github.com/kunalavghade/MemGo/internal/telemetry"
 )
 
 type EventRepository interface {
@@ -88,6 +89,7 @@ func (s *Service) Append(ctx context.Context, req AppendRequest) (models.History
 
 func (s *Service) Commit(ctx context.Context, req CommitRequest) ([]models.MemoryChange, error) {
 	now := s.now()
+	traceparent := telemetry.Traceparent(ctx)
 	commit := models.Commit{
 		Changes:         make([]models.MemoryChange, 0, len(req.Changes)),
 		Tasks:           make([]models.Task, 0, len(req.Tasks)),
@@ -98,13 +100,14 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) ([]models.Memor
 		if err != nil {
 			return nil, err
 		}
+		built.Traceparent = traceparent
 		commit.Changes = append(commit.Changes, built)
 	}
 	for _, task := range req.Tasks {
 		if task.ID == "" || task.QueueName == "" {
 			return nil, fmt.Errorf("task id and queue_name are required: %w", models.ErrInvalidInput)
 		}
-		commit.Tasks = append(commit.Tasks, task.WithDefaults(now))
+		commit.Tasks = append(commit.Tasks, task.WithTrace(traceparent).WithDefaults(now))
 	}
 
 	applied, err := s.repo.Commit(ctx, commit)

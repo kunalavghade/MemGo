@@ -233,11 +233,11 @@ func namespaceFor(spec storage.IndexSpec) string {
 
 func buildFilter(spec storage.IndexSpec, filter map[string]any) map[string]any {
 	out := make(map[string]any, len(filter)+1)
-	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
-		out["tenant_id"] = map[string]any{"$eq": spec.TenantID}
-	}
 	for k, v := range filter {
 		out[k] = map[string]any{"$eq": v}
+	}
+	if spec.Isolation != storage.IsolationCollectionPerTenant && spec.TenantID != "" {
+		out["tenant_id"] = map[string]any{"$eq": spec.TenantID}
 	}
 	return out
 }

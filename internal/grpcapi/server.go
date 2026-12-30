@@ -7,16 +7,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
 const ServiceName = "memgo.v1.MemoryService"
+
+var forwardedHeaders = []string{"authorization", "x-api-key", "x-request-id", "traceparent"}
 
 type jsonCodec struct{}
 
@@ -102,17 +108,15 @@ type MemoryServiceServer interface {
 
 type HTTPProxyServer struct {
 	handler http.Handler
-	apiKey  string
 	timeout time.Duration
 }
 
-func NewHTTPProxyServer(handler http.Handler, apiKey string, timeout time.Duration) *HTTPProxyServer {
+func NewHTTPProxyServer(handler http.Handler, timeout time.Duration) *HTTPProxyServer {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	return &HTTPProxyServer{
 		handler: handler,
-		apiKey:  strings.TrimSpace(apiKey),
 		timeout: timeout,
 	}
 }
@@ -141,9 +145,7 @@ func (s *HTTPProxyServer) call(ctx context.Context, method string, path string, 
 	if tenantID != "" {
 		req.Header.Set("X-Tenant-ID", tenantID)
 	}
-	if s.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+s.apiKey)
-	}
+	forwardCaller(ctx, req)
 	rec := newResponseCapture()
 	s.handler.ServeHTTP(rec, req)
 	if rec.code >= 300 {
@@ -155,6 +157,22 @@ func (s *HTTPProxyServer) call(ctx context.Context, method string, path string, 
 		}
 	}
 	return nil
+}
+
+func forwardCaller(ctx context.Context, req *http.Request) {
+	incoming, _ := metadata.FromIncomingContext(ctx)
+	for _, name := range forwardedHeaders {
+		if values := incoming.Get(name); len(values) > 0 {
+			req.Header.Set(name, values[0])
+		}
+	}
+	caller, ok := peer.FromContext(ctx)
+	if !ok {
+		return
+	}
+	if info, ok := caller.AuthInfo.(credentials.TLSInfo); ok {
+		req.TLS = &info.State
+	}
 }
 
 func (s *HTTPProxyServer) Health(ctx context.Context, _ *HealthRequest) (*HealthResponse, error) {
@@ -187,7 +205,7 @@ func (s *HTTPProxyServer) GetMemory(ctx context.Context, req *GetMemoryRequest) 
 		return nil, status.Error(codes.InvalidArgument, "tenant_id and id are required")
 	}
 	var out Memory
-	if err := s.call(ctx, http.MethodGet, "/v1/memories/"+req.ID, req.TenantID, nil, &out); err != nil {
+	if err := s.call(ctx, http.MethodGet, "/v1/memories/"+url.PathEscape(req.ID), req.TenantID, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -197,7 +215,7 @@ func (s *HTTPProxyServer) DeleteMemory(ctx context.Context, req *DeleteMemoryReq
 	if req.TenantID == "" || req.ID == "" {
 		return nil, status.Error(codes.InvalidArgument, "tenant_id and id are required")
 	}
-	if err := s.call(ctx, http.MethodDelete, "/v1/memories/"+req.ID, req.TenantID, nil, nil); err != nil {
+	if err := s.call(ctx, http.MethodDelete, "/v1/memories/"+url.PathEscape(req.ID), req.TenantID, nil, nil); err != nil {
 		return nil, err
 	}
 	return &DeleteMemoryResponse{Deleted: true}, nil
@@ -230,10 +248,10 @@ func RegisterMemoryServiceServer(s grpc.ServiceRegistrar, srv MemoryServiceServe
 	}, srv)
 }
 
-func NewGRPCServer(handler http.Handler, apiKey string, timeout time.Duration, opts ...grpc.ServerOption) *grpc.Server {
+func NewGRPCServer(handler http.Handler, timeout time.Duration, opts ...grpc.ServerOption) *grpc.Server {
 	opts = append([]grpc.ServerOption{grpc.ForceServerCodec(jsonCodec{})}, opts...)
 	server := grpc.NewServer(opts...)
-	RegisterMemoryServiceServer(server, NewHTTPProxyServer(handler, apiKey, timeout))
+	RegisterMemoryServiceServer(server, NewHTTPProxyServer(handler, timeout))
 	return server
 }
 
@@ -319,7 +337,7 @@ func httpToGRPCCode(code int) codes.Code {
 		return codes.NotFound
 	case http.StatusConflict:
 		return codes.Aborted
-	case http.StatusTooManyRequests:
+	case http.StatusTooManyRequests, http.StatusInsufficientStorage:
 		return codes.ResourceExhausted
 	case http.StatusServiceUnavailable:
 		return codes.Unavailable

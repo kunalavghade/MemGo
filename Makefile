@@ -1,4 +1,4 @@
-.PHONY: fmt vet test test-all test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up bench-download bench-locomo bench-longmemeval
+.PHONY: fmt vet lint test test-all test-java test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up bench-download bench-locomo bench-longmemeval
 
 MODE ?= memory
 PROFILE ?= ollama
@@ -24,8 +24,15 @@ test:
 	go test -race -count=1 ./...
 
 test-all: vet test helm-lint helm-template
-	python3 -m unittest discover -s pkg/sdk-python -v
-	node --test pkg/sdk-ts/index.test.ts
+	PYTHONPATH=pkg/sdk-python python3 -m unittest discover -s pkg/sdk-python/tests -v
+	node --test pkg/sdk-ts/*.test.ts
+	python3 -m unittest discover -s benchmarks -v
+
+test-java:
+	mvn -q -B -f pkg/sdk-java/pom.xml verify
+
+lint:
+	golangci-lint run ./...
 
 test-docker: e2e simulate e2e-bench
 
@@ -90,6 +97,7 @@ helm-lint:
 
 helm-template:
 	helm template memgo deployments/helm/memgo --set llm.enabled=true --set worker.autoscaling.enabled=true
+	helm template memgo deployments/helm/memgo --set worker.autoscaling.queue.enabled=true --set tls.secretName=memgo-tls --set tls.requireClientCert=true
 
 compose-up:
 	POSTGRES_PORT=$(POSTGRES_PORT) docker compose -f deployments/docker/docker-compose.yml up -d --wait postgres

@@ -153,7 +153,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 ### Phase 9: Forgetting Policies
 - [x] Background garbage collection sweeps for TTLs (`Reflector.SweepExpired`).
 - [x] Explicit "forget" (`DELETE`, MCP `forget_memory`) and access frequency decay.
-- [ ] Storage quotas.
+- [x] Storage quotas (memory count per tenant).
 
 ### Phase 10: Knowledge Graph Generation
 - [x] Extract entity relationships alongside facts in `Extractor` and persist via `GraphStore.UpsertEdges`.
@@ -162,16 +162,17 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [ ] Parallel processing queues for Text, Images, Audio, Video, PDFs, and Code.
 
 ### Phase 12: Memory Scopes
-- [ ] Enforce strict RBAC for Personal, Project, Team, Organization, Agent, and Session levels.
+- [x] Reader, writer and admin roles, limited to a tenant, agent or namespace.
+- [ ] Finer levels: personal, project, team and organization.
 
 ### Phase 13: SDKs
 - [x] Go SDK (Primary, `pkg/sdk/`)
-- [ ] Python, TypeScript, Java, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Java/Rust pending).
+- [ ] Python, TypeScript, Java, and Rust SDKs connecting via REST (all but Rust done).
 
 ### Phase 14 & 15: Providers & Integrations
 - [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
 - [x] **MCP:** `memgo mcp` stdio server.
-- [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, CrewAI, AutoGen, Haystack, Mastra.
+- [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, AutoGen and Mastra done; CrewAI and Haystack pending.
 
 ### Phase 16: High-Throughput APIs
 - [x] Expose REST (for ease of use) and gRPC (`memgo.v1.MemoryService` on `:9090`).
@@ -180,15 +181,16 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Embedded single-binary dashboard at `GET /` (create, search, links, history, live `/metrics`).
 
 ### Phase 18: Observability
-- [ ] Native OpenTelemetry instrumentation in all Go services.
-- [ ] Prometheus metrics, Grafana dashboards, and Jaeger distributed tracing (`GET /metrics` done; Grafana/Jaeger pending).
+- [x] Native OpenTelemetry instrumentation in all Go services.
+- [x] Prometheus metrics, Grafana dashboard, and OTLP traces for Jaeger.
 
 ### Phase 19: Security
-- [ ] Mutual TLS (mTLS) between MemGo components.
-- [ ] JWT, OAuth, GDPR delete endpoints (`DELETE /v1/tenants/{id}` done), and parallel PII masking sweeps (JWT/OAuth & PII pending).
+- [x] TLS and client certificates for HTTP and gRPC; components meet only in Postgres.
+- [x] OIDC/JWT verification, GDPR delete endpoint, and PII masking of new memories.
+- [ ] PII masking sweep over memories stored earlier.
 
 ### Phase 20: Enterprise Scalability
-- [ ] HPA (Horizontal Pod Autoscaling) for workers based on queue depth.
+- [x] Worker autoscaling on queue depth (KEDA).
 - [ ] Database sharding, High Availability (HA), and streaming ingestion (Kafka/Redpanda edge adapters).
 
 ---

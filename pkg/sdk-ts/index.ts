@@ -139,6 +139,12 @@ export interface ExtractResponse {
   sync_matched: boolean;
 }
 
+export interface TenantUsage {
+  tenant_id: string;
+  memories: number;
+  memory_limit?: number;
+}
+
 export class MemGoError extends Error {
   readonly statusCode: number;
   readonly requestId: string;
@@ -263,6 +269,14 @@ export class MemGoClient {
       ...req,
       tenant_id: tenantId,
     });
+  }
+
+  usage(tenantId = this.tenantId): Promise<TenantUsage> {
+    return this.request(
+      "GET",
+      `/v1/tenants/${encodeURIComponent(tenantId)}/usage`,
+      tenantId,
+    );
   }
 
   private async request<T>(

@@ -25,6 +25,9 @@ func (s *Store) Commit(ctx context.Context, commit models.Commit) ([]models.Memo
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
+	if err := s.enforceQuotas(ctx, tx, commit); err != nil {
+		return nil, err
+	}
 	applied := make([]models.MemoryChange, 0, len(commit.Changes))
 	for _, change := range commit.Changes {
 		done, err := applyChange(ctx, tx, change)

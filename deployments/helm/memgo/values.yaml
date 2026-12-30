@@ -6,6 +6,7 @@ image:
 frontend:
   replicas: 2
   port: 8080
+  grpcPort: 9090
   resources:
     requests:
       cpu: 100m
@@ -29,6 +30,18 @@ worker:
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
+    queue:
+      enabled: false
+      tasksPerReplica: 200
+      pollingInterval: 15
+      cooldownPeriod: 300
+
+metrics:
+  port: 9102
+
+tls:
+  secretName: ""
+  requireClientCert: false
 
 env:
   MEMGO_DEFAULT_PROFILE: local-default

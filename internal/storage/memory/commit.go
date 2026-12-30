@@ -17,6 +17,10 @@ func (s *Store) Commit(_ context.Context, commit models.Commit) ([]models.Memory
 		}
 	}
 
+	if err := s.enforceQuotasLocked(commit); err != nil {
+		return nil, err
+	}
+
 	applied := make([]models.MemoryChange, 0, len(commit.Changes))
 	for _, change := range commit.Changes {
 		applied = append(applied, s.applyChangeLocked(change))

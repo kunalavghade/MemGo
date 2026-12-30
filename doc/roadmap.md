@@ -102,14 +102,23 @@ MemGo splits routing, state, and execution into distinct containerized services 
 
 ### Phase 8: SDKs
 - [x] **Go SDK** (Native, `pkg/sdk/`).
-- [ ] Python, TypeScript, and Rust SDKs connecting via REST (`pkg/sdk-python/`, `pkg/sdk-ts/` done; Rust pending).
+- [ ] Python, TypeScript, Java and Rust SDKs connecting via REST (all but Rust done).
 
 ### Phase 9: Providers & Integrations
 - [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
 - [x] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
 - [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j (Pluggable) done; Apache AGE pending.
 - [x] **MCP:** `memgo mcp` stdio server.
-- [ ] **Frameworks:** LangChain, CrewAI, AutoGen, Mastra.
+- [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, AutoGen and Mastra done; CrewAI pending.
+
+### Phase 10: Security & Operations
+- [x] Roles, OIDC tokens, client certificates, quotas and PII masking ([security.md](security.md)).
+- [x] Traces, Grafana dashboard and queue-based autoscaling ([observability.md](observability.md)).
+
+### Not started
+- [ ] Images and audio.
+- [ ] Sharding, and Kafka/Redpanda ingestion.
+- [ ] Finer team and project permissions.
 
 ---
 

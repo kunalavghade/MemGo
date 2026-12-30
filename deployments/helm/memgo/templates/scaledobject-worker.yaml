@@ -1,0 +1,39 @@
+{{- with .Values.worker.autoscaling }}
+{{- if .queue.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ include "memgo.fullname" $ }}-queue
+  labels:
+    {{- include "memgo.labels" $ | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: connection
+      name: {{ required "secretRefName with a DATABASE_URL key is required for queue scaling" $.Values.secretRefName }}
+      key: DATABASE_URL
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "memgo.fullname" $ }}-worker
+  labels:
+    {{- include "memgo.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  scaleTargetRef:
+    name: {{ include "memgo.fullname" $ }}-worker
+  minReplicaCount: {{ .minReplicas }}
+  maxReplicaCount: {{ .maxReplicas }}
+  pollingInterval: {{ .queue.pollingInterval }}
+  cooldownPeriod: {{ .queue.cooldownPeriod }}
+  triggers:
+    - type: postgresql
+      metadata:
+        targetQueryValue: {{ .queue.tasksPerReplica | quote }}
+        query: >-
+          SELECT COUNT(*) FROM task_queues
+          WHERE status IN ('PENDING', 'RUNNING') AND available_at <= NOW()
+      authenticationRef:
+        name: {{ include "memgo.fullname" $ }}-queue
+{{- end }}
+{{- end }}

@@ -2,9 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
-	"os"
-	"strconv"
 	"time"
 )
 
@@ -78,153 +75,96 @@ type Config struct {
 	MaxRetries          int
 	RateLimitRPS        int
 	MaxBodyBytes        int64
+	OIDCIssuer          string
+	OIDCAudience        string
+	OIDCTenantClaim     string
+	OIDCRoleClaim       string
+	OIDCAgentClaim      string
+	OIDCNamespaceClaim  string
+	TLSCertFile         string
+	TLSKeyFile          string
+	TLSClientCAFile     string
+	MetricsAddr         string
+	MemoryQuota         int
+	TenantMemoryQuotas  string
+	MaskPII             bool
 }
 
 func LoadFromEnv() (Config, error) {
+	env := &envReader{}
 	cfg := Config{
-		Role:               Role(os.Getenv("MEMGO_ROLE")),
-		HTTPAddr:           os.Getenv("MEMGO_HTTP_ADDR"),
-		GRPCAddr:           os.Getenv("MEMGO_GRPC_ADDR"),
-		APIKey:             os.Getenv("MEMGO_API_KEY"),
-		TenantAPIKeys:      os.Getenv("MEMGO_TENANT_API_KEYS"),
-		DatabaseURL:        os.Getenv("DATABASE_URL"),
-		VectorProvider:     os.Getenv("VECTOR_STORE_PROVIDER"),
-		ChromaDBURL:        os.Getenv("CHROMADB_URL"),
-		ChromaDBTenant:     os.Getenv("CHROMADB_TENANT"),
-		ChromaDBDatabase:   os.Getenv("CHROMADB_DATABASE"),
-		ChromaDBAPIKey:     os.Getenv("CHROMADB_API_KEY"),
-		QdrantURL:          os.Getenv("QDRANT_URL"),
-		QdrantAPIKey:       os.Getenv("QDRANT_API_KEY"),
-		QdrantQuantization: os.Getenv("QDRANT_QUANTIZATION"),
-		MilvusURL:          os.Getenv("MILVUS_URL"),
-		MilvusToken:        os.Getenv("MILVUS_TOKEN"),
-		PineconeURL:        os.Getenv("PINECONE_URL"),
-		PineconeAPIKey:     os.Getenv("PINECONE_API_KEY"),
-		WeaviateURL:        os.Getenv("WEAVIATE_URL"),
-		WeaviateAPIKey:     os.Getenv("WEAVIATE_API_KEY"),
-		WeaviateClass:      os.Getenv("WEAVIATE_CLASS"),
-		GraphProvider:      os.Getenv("GRAPH_STORE_PROVIDER"),
-		Neo4jURL:           os.Getenv("NEO4J_URL"),
-		Neo4jDatabase:      os.Getenv("NEO4J_DATABASE"),
-		Neo4jUsername:      os.Getenv("NEO4J_USER"),
-		Neo4jPassword:      os.Getenv("NEO4J_PASSWORD"),
-		EmbeddingProvider:  os.Getenv("MEMGO_EMBEDDING_PROVIDER"),
-		EmbeddingURL:       os.Getenv("MEMGO_EMBEDDING_URL"),
-		EmbeddingModel:     os.Getenv("MEMGO_EMBEDDING_MODEL"),
-		ChatURL:            os.Getenv("MEMGO_CHAT_URL"),
-		ChatModel:          os.Getenv("MEMGO_CHAT_MODEL"),
-		EmbeddingAPIKey:    os.Getenv("MEMGO_EMBEDDING_API_KEY"),
-		RerankURL:          os.Getenv("MEMGO_RERANK_URL"),
-		RerankModel:        os.Getenv("MEMGO_RERANK_MODEL"),
-		RerankAPIKey:       os.Getenv("MEMGO_RERANK_API_KEY"),
-		StorageConfigPath:  os.Getenv("MEMGO_STORAGE_CONFIG"),
-		DefaultProfile:     os.Getenv("MEMGO_DEFAULT_PROFILE"),
+		Role:                Role(env.text("MEMGO_ROLE", "")),
+		HTTPAddr:            env.text("MEMGO_HTTP_ADDR", ""),
+		GRPCAddr:            env.text("MEMGO_GRPC_ADDR", ""),
+		APIKey:              env.text("MEMGO_API_KEY", ""),
+		TenantAPIKeys:       env.text("MEMGO_TENANT_API_KEYS", ""),
+		DatabaseURL:         env.text("DATABASE_URL", ""),
+		VectorProvider:      env.text("VECTOR_STORE_PROVIDER", ""),
+		ChromaDBURL:         env.text("CHROMADB_URL", ""),
+		ChromaDBTenant:      env.text("CHROMADB_TENANT", ""),
+		ChromaDBDatabase:    env.text("CHROMADB_DATABASE", ""),
+		ChromaDBAPIKey:      env.text("CHROMADB_API_KEY", ""),
+		QdrantURL:           env.text("QDRANT_URL", ""),
+		QdrantAPIKey:        env.text("QDRANT_API_KEY", ""),
+		QdrantQuantization:  env.text("QDRANT_QUANTIZATION", ""),
+		MilvusURL:           env.text("MILVUS_URL", ""),
+		MilvusToken:         env.text("MILVUS_TOKEN", ""),
+		PineconeURL:         env.text("PINECONE_URL", ""),
+		PineconeAPIKey:      env.text("PINECONE_API_KEY", ""),
+		WeaviateURL:         env.text("WEAVIATE_URL", ""),
+		WeaviateAPIKey:      env.text("WEAVIATE_API_KEY", ""),
+		WeaviateClass:       env.text("WEAVIATE_CLASS", ""),
+		GraphProvider:       env.text("GRAPH_STORE_PROVIDER", ""),
+		Neo4jURL:            env.text("NEO4J_URL", ""),
+		Neo4jDatabase:       env.text("NEO4J_DATABASE", ""),
+		Neo4jUsername:       env.text("NEO4J_USER", ""),
+		Neo4jPassword:       env.text("NEO4J_PASSWORD", ""),
+		EmbeddingProvider:   env.text("MEMGO_EMBEDDING_PROVIDER", ""),
+		EmbeddingURL:        env.text("MEMGO_EMBEDDING_URL", ""),
+		EmbeddingModel:      env.text("MEMGO_EMBEDDING_MODEL", ""),
+		ChatURL:             env.text("MEMGO_CHAT_URL", ""),
+		ChatModel:           env.text("MEMGO_CHAT_MODEL", ""),
+		EmbeddingAPIKey:     env.text("MEMGO_EMBEDDING_API_KEY", ""),
+		RerankURL:           env.text("MEMGO_RERANK_URL", ""),
+		RerankModel:         env.text("MEMGO_RERANK_MODEL", ""),
+		RerankAPIKey:        env.text("MEMGO_RERANK_API_KEY", ""),
+		StorageConfigPath:   env.text("MEMGO_STORAGE_CONFIG", ""),
+		DefaultProfile:      env.text("MEMGO_DEFAULT_PROFILE", ""),
+		RequestTimeout:      env.duration("MEMGO_REQUEST_TIMEOUT", 0),
+		StoreTimeout:        env.duration("MEMGO_STORE_TIMEOUT", 0),
+		QueryEmbedTimeout:   env.duration("MEMGO_QUERY_EMBED_TIMEOUT", 0),
+		TaskRetention:       env.duration("MEMGO_TASK_RETENTION", 7*24*time.Hour),
+		ContextTurns:        env.integer("MEMGO_CONTEXT_TURNS", 2),
+		VectorIndexMinRows:  env.integer("MEMGO_VECTOR_INDEX_MIN_ROWS", 0),
+		ShutdownTimeout:     env.duration("MEMGO_SHUTDOWN_TIMEOUT", 0),
+		PollTimeout:         env.duration("MEMGO_POLL_TIMEOUT", 0),
+		TaskRecheckInterval: env.duration("MEMGO_TASK_RECHECK_INTERVAL", 0),
+		TaskLease:           env.duration("MEMGO_TASK_LEASE", 0),
+		ReflectionInterval:  env.duration("MEMGO_REFLECTION_INTERVAL", 0),
+		WorkerConcurrency:   env.integer("MEMGO_WORKER_CONCURRENCY", 0),
+		EmbeddingDimensions: env.integer("MEMGO_EMBEDDING_DIMENSIONS", 0),
+		EmbeddingCacheSize:  env.integer("MEMGO_EMBEDDING_CACHE_SIZE", 256),
+		MaxBatchSize:        env.integer("MEMGO_MAX_BATCH_SIZE", 0),
+		MaxRetries:          env.integer("MEMGO_MAX_RETRIES", 0),
+		RateLimitRPS:        env.integer("MEMGO_RATE_LIMIT_RPS", 0),
+		MaxBodyBytes:        env.integer64("MEMGO_MAX_BODY_BYTES", 0),
+		OIDCIssuer:          env.text("MEMGO_OIDC_ISSUER", ""),
+		OIDCAudience:        env.text("MEMGO_OIDC_AUDIENCE", ""),
+		OIDCTenantClaim:     env.text("MEMGO_OIDC_TENANT_CLAIM", "tenant_id"),
+		OIDCRoleClaim:       env.text("MEMGO_OIDC_ROLE_CLAIM", "role"),
+		OIDCAgentClaim:      env.text("MEMGO_OIDC_AGENT_CLAIM", "agent_id"),
+		OIDCNamespaceClaim:  env.text("MEMGO_OIDC_NAMESPACE_CLAIM", "namespace"),
+		TLSCertFile:         env.text("MEMGO_TLS_CERT_FILE", ""),
+		TLSKeyFile:          env.text("MEMGO_TLS_KEY_FILE", ""),
+		TLSClientCAFile:     env.text("MEMGO_TLS_CLIENT_CA_FILE", ""),
+		MetricsAddr:         env.text("MEMGO_METRICS_ADDR", ""),
+		MemoryQuota:         env.integer("MEMGO_MEMORY_QUOTA", 0),
+		TenantMemoryQuotas:  env.text("MEMGO_TENANT_MEMORY_QUOTAS", ""),
+		MaskPII:             env.boolean("MEMGO_MASK_PII", false),
 	}
-
-	var errs []error
-	if v, ok, err := readDurationEnv("MEMGO_REQUEST_TIMEOUT"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.RequestTimeout = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_STORE_TIMEOUT"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.StoreTimeout = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_QUERY_EMBED_TIMEOUT"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.QueryEmbedTimeout = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_TASK_RETENTION"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.TaskRetention = v
-	} else {
-		cfg.TaskRetention = 7 * 24 * time.Hour
-	}
-	if v, ok, err := readIntEnv("MEMGO_CONTEXT_TURNS"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.ContextTurns = v
-	} else {
-		cfg.ContextTurns = 2
-	}
-	if v, ok, err := readIntEnv("MEMGO_VECTOR_INDEX_MIN_ROWS"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.VectorIndexMinRows = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_SHUTDOWN_TIMEOUT"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.ShutdownTimeout = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_POLL_TIMEOUT"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.PollTimeout = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_TASK_RECHECK_INTERVAL"); err != nil {
-		return Config{}, err
-	} else if ok {
-		cfg.TaskRecheckInterval = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_TASK_LEASE"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.TaskLease = v
-	}
-	if v, ok, err := readDurationEnv("MEMGO_REFLECTION_INTERVAL"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.ReflectionInterval = v
-	}
-	if v, ok, err := readIntEnv("MEMGO_WORKER_CONCURRENCY"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.WorkerConcurrency = v
-	}
-	if v, ok, err := readIntEnv("MEMGO_EMBEDDING_DIMENSIONS"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.EmbeddingDimensions = v
-	}
-	if v, ok, err := readIntEnv("MEMGO_EMBEDDING_CACHE_SIZE"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.EmbeddingCacheSize = v
-	} else {
-		cfg.EmbeddingCacheSize = 256
-	}
-	if v, ok, err := readIntEnv("MEMGO_MAX_BATCH_SIZE"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.MaxBatchSize = v
-	}
-	if v, ok, err := readIntEnv("MEMGO_MAX_RETRIES"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.MaxRetries = v
-	}
-	if v, ok, err := readIntEnv("MEMGO_RATE_LIMIT_RPS"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.RateLimitRPS = v
-	}
-	if v, ok, err := readInt64Env("MEMGO_MAX_BODY_BYTES"); err != nil {
-		errs = append(errs, err)
-	} else if ok {
-		cfg.MaxBodyBytes = v
-	}
-
 	cfg.applyDefaults()
-	if err := cfg.Validate(); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 {
-		return Config{}, errors.Join(errs...)
+	if err := errors.Join(env.err(), cfg.Validate()); err != nil {
+		return Config{}, err
 	}
 	return cfg, nil
 }
@@ -284,116 +224,4 @@ func (c *Config) applyDefaults() {
 	if c.MaxBodyBytes <= 0 {
 		c.MaxBodyBytes = 1 << 20
 	}
-}
-
-func (c Config) Validate() error {
-	var errs []error
-	switch c.Role {
-	case RoleAll, RoleFrontend, RoleMatching, RoleWorker:
-	default:
-		errs = append(errs, fmt.Errorf("invalid role %q", c.Role))
-	}
-	if c.HTTPAddr == "" {
-		errs = append(errs, errors.New("http addr is required"))
-	}
-	if c.StoreTimeout > c.RequestTimeout {
-		errs = append(errs, errors.New("store timeout must not exceed request timeout"))
-	}
-	if c.TaskRecheckInterval < 0 {
-		errs = append(errs, errors.New("task recheck interval must be positive"))
-	}
-	if c.TaskLease < minTaskLease {
-		errs = append(errs, fmt.Errorf("task lease must be at least %s", minTaskLease))
-	}
-	if c.QueryEmbedTimeout > c.RequestTimeout {
-		errs = append(errs, errors.New("query embed timeout must not exceed request timeout"))
-	}
-	if c.TaskRetention < 0 {
-		errs = append(errs, errors.New("task retention must not be negative"))
-	}
-	if c.ContextTurns < 0 || c.ContextTurns > maxContextTurns {
-		errs = append(errs, fmt.Errorf("context turns must be between 0 and %d", maxContextTurns))
-	}
-	if c.WorkerConcurrency < 1 {
-		errs = append(errs, errors.New("worker concurrency must be at least 1"))
-	}
-	if c.MaxBatchSize < 1 {
-		errs = append(errs, errors.New("max batch size must be at least 1"))
-	}
-	if c.MaxRetries < 0 {
-		errs = append(errs, errors.New("max retries must not be negative"))
-	}
-	if c.RateLimitRPS < 0 {
-		errs = append(errs, errors.New("rate limit rps must not be negative"))
-	}
-	if c.ReflectionInterval < 0 {
-		errs = append(errs, errors.New("reflection interval must not be negative"))
-	}
-	if c.VectorProvider == "chromadb" && c.ChromaDBURL == "" {
-		errs = append(errs, errors.New("CHROMADB_URL is required when VECTOR_STORE_PROVIDER=chromadb"))
-	}
-	if c.VectorProvider == "qdrant" && c.QdrantURL == "" {
-		errs = append(errs, errors.New("QDRANT_URL is required when VECTOR_STORE_PROVIDER=qdrant"))
-	}
-	if c.VectorProvider == "milvus" && c.MilvusURL == "" {
-		errs = append(errs, errors.New("MILVUS_URL is required when VECTOR_STORE_PROVIDER=milvus"))
-	}
-	if c.VectorProvider == "pinecone" && c.PineconeURL == "" {
-		errs = append(errs, errors.New("PINECONE_URL is required when VECTOR_STORE_PROVIDER=pinecone"))
-	}
-	if c.VectorProvider == "weaviate" && c.WeaviateURL == "" {
-		errs = append(errs, errors.New("WEAVIATE_URL is required when VECTOR_STORE_PROVIDER=weaviate"))
-	}
-	if c.GraphProvider == "neo4j" && c.Neo4jURL == "" {
-		errs = append(errs, errors.New("NEO4J_URL is required when GRAPH_STORE_PROVIDER=neo4j"))
-	}
-	if c.EmbeddingURL != "" && c.EmbeddingModel == "" {
-		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_URL is set"))
-	}
-	if c.EmbeddingProvider != "" && c.EmbeddingModel == "" {
-		errs = append(errs, errors.New("MEMGO_EMBEDDING_MODEL is required when MEMGO_EMBEDDING_PROVIDER is set"))
-	}
-	if c.EmbeddingDimensions < 0 {
-		errs = append(errs, errors.New("MEMGO_EMBEDDING_DIMENSIONS must not be negative"))
-	}
-	if c.MaxBodyBytes < 1 {
-		errs = append(errs, errors.New("max body bytes must be at least 1"))
-	}
-	return errors.Join(errs...)
-}
-
-func readDurationEnv(key string) (time.Duration, bool, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return 0, false, nil
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil {
-		return 0, false, fmt.Errorf("parsing %s: %w", key, err)
-	}
-	return d, true, nil
-}
-
-func readIntEnv(key string) (int, bool, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return 0, false, nil
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, false, fmt.Errorf("parsing %s: %w", key, err)
-	}
-	return v, true, nil
-}
-
-func readInt64Env(key string) (int64, bool, error) {
-	raw, ok := os.LookupEnv(key)
-	if !ok || raw == "" {
-		return 0, false, nil
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, false, fmt.Errorf("parsing %s: %w", key, err)
-	}
-	return v, true, nil
 }

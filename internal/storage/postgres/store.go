@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kunalavghade/MemGo/internal/models"
 	"github.com/kunalavghade/MemGo/internal/storage"
 )
 
@@ -17,7 +18,8 @@ const migrationLock = "memgo_migrations"
 const searchBreadth = 200
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	quotas models.Quotas
 }
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {

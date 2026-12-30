@@ -160,6 +160,7 @@ func TestServiceReclaimsTaskFromDeadWorker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("poll failed: %v", err)
 	}
+	time.Sleep(time.Millisecond)
 
 	reclaimed, err := svc.ReclaimExpired(ctx, maxRetries)
 	if err != nil || len(reclaimed) != 1 || reclaimed[0].Status != models.TaskStatusPending {

@@ -316,6 +316,20 @@ func (c *Client) Feedback(ctx context.Context, memoryID string, isHelpful bool) 
 	return resp, nil
 }
 
+type Usage struct {
+	TenantID    string `json:"tenant_id"`
+	Memories    int    `json:"memories"`
+	MemoryLimit int    `json:"memory_limit,omitempty"`
+}
+
+func (c *Client) Usage(ctx context.Context) (Usage, error) {
+	var resp Usage
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/tenants/"+url.PathEscape(c.tenantID)+"/usage", c.tenantID, nil, &resp); err != nil {
+		return Usage{}, err
+	}
+	return resp, nil
+}
+
 func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchResult, error) {
 	if req.TenantID == "" {
 		req.TenantID = c.tenantID

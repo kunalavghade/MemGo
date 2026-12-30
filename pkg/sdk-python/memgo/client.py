@@ -188,6 +188,11 @@ class MemGoClient:
         )
         return self._request("POST", "/v1/memories/search", tid, payload)
 
+    def usage(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+        tid = tenant_id or self.tenant_id
+        path = f"/v1/tenants/{urllib.parse.quote(tid, safe='')}/usage"
+        return self._request("GET", path, tid)
+
     def _request(
         self,
         method: str,
