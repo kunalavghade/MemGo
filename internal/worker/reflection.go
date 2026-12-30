@@ -17,6 +17,8 @@ import (
 
 const (
 	defaultSweepBatchSize = 100
+	purgeBatchSize        = 5000
+	maxPurgeBatches       = 20
 	compressSystemPrompt  = "Summarize the provided memories into one concise, durable factual statement preserving all key preferences, skills, and context. Return plain text only."
 )
 
@@ -24,13 +26,19 @@ type ExpiryStore interface {
 	ListExpired(ctx context.Context, now time.Time, limit int) ([]models.Memory, error)
 }
 
+type TaskPurger interface {
+	PurgeCompleted(ctx context.Context, olderThan time.Duration, limit int) (int64, error)
+}
+
 type ReflectorDeps struct {
-	Expiry    ExpiryStore
-	Metadata  storage.MetadataStore
-	History   *history.Service
-	Matching  *matching.Service
-	Completer LLMCompleter
-	BatchSize int
+	Expiry        ExpiryStore
+	Metadata      storage.MetadataStore
+	History       *history.Service
+	Matching      *matching.Service
+	Completer     LLMCompleter
+	BatchSize     int
+	Purger        TaskPurger
+	TaskRetention time.Duration
 }
 
 type Reflector struct {
@@ -74,8 +82,27 @@ func (r *Reflector) HandleTask(ctx context.Context, task models.Task) error {
 	if requested := int(readInt64(task.Payload, "batch_size")); requested > 0 {
 		batchSize = min(requested, r.deps.BatchSize)
 	}
+	if err := r.purgeCompletedTasks(ctx); err != nil {
+		return err
+	}
 	_, err := r.SweepExpired(ctx, batchSize)
 	return err
+}
+
+func (r *Reflector) purgeCompletedTasks(ctx context.Context) error {
+	if r.deps.Purger == nil || r.deps.TaskRetention <= 0 {
+		return nil
+	}
+	for range maxPurgeBatches {
+		purged, err := r.deps.Purger.PurgeCompleted(ctx, r.deps.TaskRetention, purgeBatchSize)
+		if err != nil {
+			return fmt.Errorf("purging completed tasks: %w", err)
+		}
+		if purged < purgeBatchSize {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (r *Reflector) CompressMemories(ctx context.Context, tenantID string, memoryIDs []string, taskID string) (models.Memory, error) {

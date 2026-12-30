@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/kunalavghade/MemGo/llmcpp"
 )
 
-const conflictSystemPrompt = "Given an existing memory and a conflicting candidate update, return only JSON with keys action (keep_existing|replace|merge) and content (string)."
+const conflictSystemPrompt = "Given an existing memory and a conflicting candidate update, each with the time it was recorded, prefer the newer statement when they disagree and return only JSON with keys action (keep_existing|replace|merge) and content (string)."
 
 type ConflictResolverDeps struct {
 	Completer LLMCompleter
@@ -53,11 +54,14 @@ func (r *ConflictResolver) HandleTask(ctx context.Context, task models.Task) err
 	}
 
 	existing, err := r.deps.Metadata.GetByID(ctx, tenantID, memoryID)
+	if errors.Is(err, models.ErrNotFound) {
+		return r.saveCandidate(ctx, task, candidate)
+	}
 	if err != nil {
 		return fmt.Errorf("loading memory %s for conflict resolution: %w", memoryID, err)
 	}
 
-	userPrompt := fmt.Sprintf("Existing: %s\nCandidate: %s", existing.Content, candidate)
+	userPrompt := conflictPrompt(existing, candidate, task)
 	raw, err := r.deps.Completer.Complete(ctx, []llmcpp.ChatMessage{
 		{Role: "system", Content: conflictSystemPrompt},
 		{Role: "user", Content: userPrompt},
@@ -77,22 +81,58 @@ func (r *ConflictResolver) HandleTask(ctx context.Context, task models.Task) err
 	updated := existing
 	updated.Content = decision.Content
 	updated.UpdatedAt = r.now()
+	payload := updated.Snapshot()
+	payload["reason"] = "conflict_" + decision.Action
+	payload["source_task"] = task.ID
+	payload["previous_content"] = existing.Content
 	_, err = commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
 		Changes: []history.ChangeRequest{{
 			EventType:       models.EventMemoryUpdated,
 			Memory:          updated,
 			ExpectedVersion: existing.Version,
-			Payload: map[string]any{
-				"memory_type": existing.MemoryType,
-				"content":     decision.Content,
-				"reason":      "conflict_" + decision.Action,
-				"source_task": task.ID,
-			},
+			Payload:         payload,
 		}},
 		CompletesTaskID: task.ID,
 	})
 	if err != nil {
 		return fmt.Errorf("saving resolved memory %s: %w", existing.ID, err)
+	}
+	return nil
+}
+
+func conflictPrompt(existing models.Memory, candidate string, task models.Task) string {
+	observedAt, _ := task.Payload["observed_at"].(string)
+	if observedAt == "" {
+		observedAt = task.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("Existing (recorded %s): %s\nCandidate (recorded %s): %s",
+		existing.UpdatedAt.UTC().Format(time.RFC3339), existing.Content, observedAt, candidate)
+}
+
+func (r *ConflictResolver) saveCandidate(ctx context.Context, task models.Task, candidate string) error {
+	now := r.now()
+	memoryType, _ := task.Payload["memory_type"].(string)
+	importance, _ := task.Payload["importance"].(float64)
+	memory := taskOwner(task)
+	memory.ID = hashUUID("candidate:" + task.ID)
+	memory.MemoryType = normalizeMemoryType(memoryType)
+	memory.Content = candidate
+	memory.Importance = importance
+	memory.Confidence = 1.0
+	memory.CreatedAt = now
+	memory.UpdatedAt = now
+	payload := memory.Snapshot()
+	payload["reason"] = "conflict_target_deleted"
+	payload["source_task"] = task.ID
+	_, err := commitChanges(ctx, r.deps.History, r.deps.Matching, history.CommitRequest{
+		Changes:         []history.ChangeRequest{{EventType: models.EventMemoryCreated, Memory: memory, Payload: payload}},
+		CompletesTaskID: task.ID,
+	})
+	if errors.Is(err, models.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("saving candidate from task %s: %w", task.ID, err)
 	}
 	return nil
 }

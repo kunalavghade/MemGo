@@ -88,13 +88,13 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [x] Use a specialized worker queue to resolve conflicts via LLM decision-making (`internal/worker/conflict.go`).
 
 ### Phase 5: Memory Types & Scopes
-- [ ] Isolate memories by Tenant, Agent, and Session (`tenant_id` enforced; `agent_id` column present; session scope pending).
+- [x] Isolate memories by Tenant, Agent, Namespace, and Session in search.
 - [x] Classify memories: Profile, Preferences, Skills, Semantic, and Episodic.
 
 ### Phase 6: Pluggable Storage & Scatter-Gather Retrieval
 - [x] Build `VectorStore`, `LexicalStore`, `MetadataStore`, and `GraphStore` Go interfaces with driver registry and profile pool.
 - [x] Scatter-gather in the Frontend service across Vector, Lexical, and Graph stores simultaneously with `degraded_stores` fallback.
-- [x] Merge, rerank, and return context to the agent in milliseconds (RRF + weighted signals + `HTTPReranker` wired via `MEMGO_RERANK_*`).
+- [x] Merge, rerank, and return context to the agent in milliseconds (score fusion + session neighbours + weighted signals + `HTTPReranker` wired via `MEMGO_RERANK_*`).
 
 ### Phase 7: Background Reflection & Garbage Collection
 - [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
@@ -108,6 +108,7 @@ MemGo splits routing, state, and execution into distinct containerized services 
 - [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
 - [x] **Vector DBs:** pgvector (Native), Qdrant, Milvus, ChromaDB, Pinecone, Weaviate (Pluggable).
 - [ ] **Graph DBs:** Postgres Emulated (Native), Neo4j (Pluggable) done; Apache AGE pending.
+- [x] **MCP:** `memgo mcp` stdio server.
 - [ ] **Frameworks:** LangChain, CrewAI, AutoGen, Mastra.
 
 ---

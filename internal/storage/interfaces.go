@@ -53,8 +53,14 @@ type VectorRecord struct {
 type VectorQuery struct {
 	Embedding []float32
 	Limit     int
-	Filter    map[string]any
+	Scope     models.SearchScope
 	EfSearch  int
+}
+
+type LexicalQuery struct {
+	Text  string
+	Limit int
+	Scope models.SearchScope
 }
 
 type VectorStore interface {
@@ -72,7 +78,7 @@ type LexicalStore interface {
 	Capabilities() Capabilities
 	UpsertBatch(ctx context.Context, tenantID string, docs []models.LexicalDoc) error
 	DeleteBatch(ctx context.Context, tenantID string, memoryIDs []string) error
-	Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error)
+	Search(ctx context.Context, tenantID string, query LexicalQuery) ([]models.ScoredHit, error)
 	Close() error
 }
 
@@ -83,6 +89,11 @@ type GraphStore interface {
 	DeleteMemory(ctx context.Context, tenantID string, memoryID string) error
 	Traverse(ctx context.Context, tenantID string, startIDs []string, maxDepth int, limit int) ([]models.ScoredHit, error)
 	Close() error
+}
+
+type SessionStore interface {
+	SessionNeighbors(ctx context.Context, tenantID string, memoryIDs []string) ([]models.Edge, error)
+	PreviousInSession(ctx context.Context, memory models.Memory, limit int) ([]models.Memory, error)
 }
 
 type MetadataStore interface {

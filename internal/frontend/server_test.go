@@ -45,31 +45,10 @@ func (a lexicalAdapter) UpsertBatch(ctx context.Context, tenantID string, docs [
 func (a lexicalAdapter) DeleteBatch(ctx context.Context, tenantID string, ids []string) error {
 	return a.store.DeleteLexicalBatch(ctx, tenantID, ids)
 }
-func (a lexicalAdapter) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
-	return a.store.SearchLexical(ctx, tenantID, text, filter, limit)
+func (a lexicalAdapter) Search(ctx context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
+	return a.store.SearchLexical(ctx, tenantID, query)
 }
 func (a lexicalAdapter) Close() error { return nil }
-
-func TestFuseRRF(t *testing.T) {
-	sets := [][]models.ScoredHit{
-		{
-			{MemoryID: "a", Score: 0.9, Source: "vector"},
-			{MemoryID: "b", Score: 0.8, Source: "vector"},
-		},
-		{
-			{MemoryID: "b", Score: 0.9, Source: "lexical"},
-			{MemoryID: "c", Score: 0.7, Source: "lexical"},
-		},
-	}
-
-	got := frontend.FuseRRF(sets, 60, 2)
-	if len(got) != 2 {
-		t.Fatalf("got %d results want 2", len(got))
-	}
-	if got[0].MemoryID != "b" {
-		t.Fatalf("got top hit %q want b", got[0].MemoryID)
-	}
-}
 
 func TestServerCreateGetAndDegradedSearch(t *testing.T) {
 	store := memory.NewStore()
@@ -516,6 +495,7 @@ func TestServerSearchIncrementsAccessCount(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("search status %d", rec.Code)
 	}
+	srv.Close()
 
 	got, err := store.GetByID(ctx, "t-1", mem.ID)
 	if err != nil || got.AccessCount != 1 {

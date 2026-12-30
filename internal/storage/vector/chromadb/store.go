@@ -203,7 +203,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"n_results":        limit,
 		"include":          []string{"distances"},
 	}
-	if where := buildWhereFilter(spec, query.Filter); len(where) > 0 {
+	if where := buildWhereFilter(spec, query.Scope.Metadata); len(where) > 0 {
 		payload["where"] = where
 	}
 

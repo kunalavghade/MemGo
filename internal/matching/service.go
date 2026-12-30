@@ -21,7 +21,10 @@ type TaskRepository interface {
 	Requeue(ctx context.Context, task models.Task, retryCount int, availableAt time.Time) error
 }
 
-const DefaultTaskLease = time.Minute
+const (
+	DefaultTaskLease       = time.Minute
+	DefaultRecheckInterval = 500 * time.Millisecond
+)
 
 type waiter struct {
 	wake chan struct{}
@@ -37,8 +40,17 @@ func WithTaskLease(lease time.Duration) Option {
 	}
 }
 
+func WithRecheckInterval(interval time.Duration) Option {
+	return func(s *Service) {
+		if interval > 0 {
+			s.recheck = interval
+		}
+	}
+}
+
 type Service struct {
 	repo    TaskRepository
+	recheck time.Duration
 	lease   time.Duration
 	mu      sync.Mutex
 	waiters map[string][]*waiter
@@ -48,6 +60,7 @@ type Service struct {
 func NewService(repo TaskRepository, opts ...Option) *Service {
 	s := &Service{
 		repo:    repo,
+		recheck: DefaultRecheckInterval,
 		lease:   DefaultTaskLease,
 		waiters: make(map[string][]*waiter),
 		now:     func() time.Time { return time.Now().UTC() },
@@ -110,6 +123,8 @@ func (s *Service) Poll(ctx context.Context, queueName string) (models.Task, erro
 
 		select {
 		case <-w.wake:
+		case <-time.After(s.recheck):
+			s.removeWaiter(queueName, w)
 		case <-ctx.Done():
 			s.releaseWaiter(queueName, w)
 			return models.Task{}, ctx.Err()

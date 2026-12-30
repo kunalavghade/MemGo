@@ -126,6 +126,35 @@ func completeTask(ctx context.Context, q querier, taskID string) error {
 	return nil
 }
 
+func (s *Store) PurgeCompleted(ctx context.Context, olderThan time.Duration, limit int) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM task_queues
+		WHERE task_id IN (
+			SELECT task_id
+			FROM task_queues
+			WHERE status = 'COMPLETED' AND created_at < NOW() - make_interval(secs => $1)
+			ORDER BY created_at
+			LIMIT $2
+		)
+	`, olderThan.Seconds(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purging completed tasks: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Store) RequeueFailed(ctx context.Context, tenantID string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE task_queues
+		SET status = 'PENDING', retry_count = 0, available_at = NOW(), lease_expires_at = NULL
+		WHERE status = 'FAILED' AND payload->>'tenant_id' = $1
+	`, tenantID)
+	if err != nil {
+		return 0, fmt.Errorf("requeueing failed tasks for tenant %s: %w", tenantID, err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (s *Store) Fail(ctx context.Context, task models.Task) error {
 	return s.updateHeldTask(ctx, "failing", task, `
 		UPDATE task_queues

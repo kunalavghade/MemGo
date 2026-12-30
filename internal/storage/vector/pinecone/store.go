@@ -156,7 +156,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"topK":      limit,
 		"namespace": namespaceFor(spec),
 	}
-	if filter := buildFilter(spec, query.Filter); len(filter) > 0 {
+	if filter := buildFilter(spec, query.Scope.Metadata); len(filter) > 0 {
 		body["filter"] = filter
 	}
 

@@ -149,6 +149,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                         content=content,
                         memory_type="episodic",
                         metadata={"session": session["session_key"], "dia_id": dia_id},
+                        session_id="" if args.no_sessions else session["session_key"],
                     )
                     ingest_lats.append(ms)
                     last_event_id = max(last_event_id, int(resp.get("event_id", 0)))
@@ -290,6 +291,7 @@ def main() -> int:
     parser.add_argument("--consistency", choices=["eventual", "session", "strong"], default="session")
     parser.add_argument("--settle-seconds", type=float, default=0.0)
     parser.add_argument("--context-window", type=int, default=0)
+    parser.add_argument("--no-sessions", action="store_true")
     parser.add_argument("--link-adjacent", action="store_true")
     parser.add_argument("--link-entities", action="store_true")
     parser.add_argument("--anchor-dates", action="store_true")

@@ -6,10 +6,15 @@ import (
 	"io/fs"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kunalavghade/MemGo/internal/storage"
 )
+
+const migrationLock = "memgo_migrations"
+
+const searchBreadth = 200
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -19,7 +24,12 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("database url is required")
 	}
-	pool, err := pgxpool.New(ctx, databaseURL)
+	poolConfig, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing database url: %w", err)
+	}
+	poolConfig.AfterConnect = tuneConnection
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("creating postgres pool: %w", err)
 	}
@@ -42,7 +52,27 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("connecting for migrations: %w", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, migrationLock); err != nil {
+		return fmt.Errorf("waiting for migration lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, migrationLock)
+	}()
+
+	if err := applyMigrations(ctx, conn.Conn()); err != nil {
+		return err
+	}
+	s.pool.Reset()
+	return nil
+}
+
+func applyMigrations(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -67,7 +97,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 	for _, name := range names {
 		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&exists); err != nil {
+		if err := conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&exists); err != nil {
 			return fmt.Errorf("checking migration %s: %w", name, err)
 		}
 		if exists {
@@ -77,15 +107,38 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("reading migration %s: %w", name, err)
 		}
-		if err := s.applyMigration(ctx, name, string(raw)); err != nil {
+		if err := applyMigration(ctx, conn, name, string(raw)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) applyMigration(ctx context.Context, version string, query string) error {
-	tx, err := s.pool.Begin(ctx)
+func tuneConnection(ctx context.Context, conn *pgx.Conn) error {
+	if _, err := conn.Exec(ctx, `SET plan_cache_mode = force_custom_plan`); err != nil {
+		return fmt.Errorf("setting plan cache mode: %w", err)
+	}
+	var supportsIterativeScan bool
+	err := conn.QueryRow(ctx, `
+		SELECT COALESCE(
+			(SELECT string_to_array(extversion, '.')::int[] >= ARRAY[0, 8] FROM pg_extension WHERE extname = 'vector'),
+			FALSE
+		)
+	`).Scan(&supportsIterativeScan)
+	if err != nil {
+		return fmt.Errorf("reading pgvector version: %w", err)
+	}
+	if !supportsIterativeScan {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, fmt.Sprintf(`SET hnsw.iterative_scan = relaxed_order; SET hnsw.ef_search = %d`, searchBreadth)); err != nil {
+		return fmt.Errorf("tuning pgvector search: %w", err)
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, conn *pgx.Conn, version string, query string) error {
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("starting migration %s: %w", version, err)
 	}

@@ -11,9 +11,15 @@ import (
 func (s *Store) GetCheckpoint(ctx context.Context, profileName string, tenantID string) (int64, error) {
 	var lastEventID int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT last_event_id
+		SELECT LEAST(last_event_id, COALESCE((
+			SELECT MIN((payload->>'event_id')::bigint) - 1
+			FROM task_queues
+			WHERE queue_name = 'indexing_queue'
+			  AND status IN ('PENDING', 'RUNNING')
+			  AND payload->>'tenant_id' = $2::uuid::text
+		), last_event_id))
 		FROM projection_checkpoints
-		WHERE profile_name = $1 AND tenant_id = $2
+		WHERE profile_name = $1 AND tenant_id = $2::uuid
 	`, profileName, tenantID).Scan(&lastEventID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil

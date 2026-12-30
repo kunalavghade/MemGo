@@ -34,6 +34,7 @@ type Config struct {
 	APIKey     string
 	BatchSize  int
 	Timeout    time.Duration
+	Purpose    Purpose
 	Client     *http.Client
 }
 

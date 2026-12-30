@@ -105,7 +105,7 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 	resolvedIDs := make([]string, len(facts))
 	req := history.CommitRequest{CompletesTaskID: task.ID}
 	for idx, fact := range facts {
-		duplicateID, err := e.findDuplicate(ctx, tenantID, normalizeMemoryType(fact.MemoryType), fact.Content)
+		duplicateID, err := e.findDuplicate(ctx, taskOwner(task), normalizeMemoryType(fact.MemoryType), fact.Content)
 		if err != nil {
 			return fmt.Errorf("checking duplicate for extracted fact %d: %w", idx, err)
 		}
@@ -114,11 +114,7 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 			req.Tasks = append(req.Tasks, models.Task{
 				ID:        hashUUID(fmt.Sprintf("conflict:%s:%d", task.ID, idx)),
 				QueueName: models.QueueConflict,
-				Payload: map[string]any{
-					"tenant_id":         tenantID,
-					"memory_id":         duplicateID,
-					"candidate_content": fact.Content,
-				},
+				Payload:   e.conflictPayload(task, duplicateID, fact),
 			})
 			continue
 		}
@@ -140,29 +136,45 @@ func (e *Extractor) HandleTask(ctx context.Context, task models.Task) error {
 }
 
 func (e *Extractor) createRequest(task models.Task, memoryID string, fact extractedFact) history.ChangeRequest {
-	tenantID, _ := task.Payload["tenant_id"].(string)
-	agentID, _ := task.Payload["agent_id"].(string)
-	namespace, _ := task.Payload["namespace"].(string)
 	now := e.now()
-	return history.ChangeRequest{
-		EventType: models.EventMemoryCreated,
-		Memory: models.Memory{
-			ID:         memoryID,
-			TenantID:   tenantID,
-			AgentID:    agentID,
-			Namespace:  namespace,
-			MemoryType: normalizeMemoryType(fact.MemoryType),
-			Content:    fact.Content,
-			Importance: clampUnit(fact.Importance),
-			Confidence: 1.0,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-		},
-		Payload: map[string]any{
-			"memory_type": fact.MemoryType,
-			"content":     fact.Content,
-			"source_task": task.ID,
-		},
+	memory := taskOwner(task)
+	memory.ID = memoryID
+	memory.MemoryType = normalizeMemoryType(fact.MemoryType)
+	memory.Content = fact.Content
+	memory.Importance = clampUnit(fact.Importance)
+	memory.Confidence = 1.0
+	memory.CreatedAt = now
+	memory.UpdatedAt = now
+	payload := memory.Snapshot()
+	payload["source_task"] = task.ID
+	return history.ChangeRequest{EventType: models.EventMemoryCreated, Memory: memory, Payload: payload}
+}
+
+func (e *Extractor) conflictPayload(task models.Task, duplicateID string, fact extractedFact) map[string]any {
+	owner := taskOwner(task)
+	return map[string]any{
+		"tenant_id":         owner.TenantID,
+		"agent_id":          owner.AgentID,
+		"namespace":         owner.Namespace,
+		"session_id":        owner.SessionID,
+		"memory_id":         duplicateID,
+		"memory_type":       string(normalizeMemoryType(fact.MemoryType)),
+		"importance":        clampUnit(fact.Importance),
+		"candidate_content": fact.Content,
+		"observed_at":       e.now().Format(time.RFC3339),
+	}
+}
+
+func taskOwner(task models.Task) models.Memory {
+	read := func(key string) string {
+		value, _ := task.Payload[key].(string)
+		return value
+	}
+	return models.Memory{
+		TenantID:  read("tenant_id"),
+		AgentID:   read("agent_id"),
+		Namespace: read("namespace"),
+		SessionID: read("session_id"),
 	}
 }
 
@@ -197,7 +209,8 @@ func (e *Extractor) linkFacts(ctx context.Context, tenantID string, memoryIDs []
 	return nil
 }
 
-func (e *Extractor) findDuplicate(ctx context.Context, tenantID string, memType models.MemoryType, content string) (string, error) {
+func (e *Extractor) findDuplicate(ctx context.Context, owner models.Memory, memType models.MemoryType, content string) (string, error) {
+	tenantID := owner.TenantID
 	if e.deps.Embedder == nil {
 		return "", nil
 	}
@@ -246,6 +259,7 @@ func (e *Extractor) findDuplicate(ctx context.Context, tenantID string, memType 
 	}, storage.VectorQuery{
 		Embedding: vectors[0],
 		Limit:     1,
+		Scope:     models.SearchScope{AgentID: owner.AgentID, Namespace: owner.Namespace},
 	})
 	if err != nil {
 		return "", fmt.Errorf("searching for duplicate memory: %w", err)

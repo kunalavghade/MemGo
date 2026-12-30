@@ -27,19 +27,28 @@ import (
 	"github.com/kunalavghade/MemGo/internal/worker"
 )
 
+const (
+	llmTimeout       = time.Minute
+	migrationTimeout = 30 * time.Minute
+)
+
 type runtimeDeps struct {
-	metadata    storage.MetadataStore
-	vector      storage.VectorStore
-	lexical     storage.LexicalStore
-	graph       storage.GraphStore
-	events      history.EventRepository
-	tasks       matching.TaskRepository
-	checkpoints worker.CheckpointStore
-	expiry      worker.ExpiryStore
-	embedder    worker.Embedder
-	completer   worker.LLMCompleter
-	profile     storage.Profile
-	closeFn     func()
+	metadata      storage.MetadataStore
+	vector        storage.VectorStore
+	lexical       storage.LexicalStore
+	graph         storage.GraphStore
+	events        history.EventRepository
+	tasks         matching.TaskRepository
+	checkpoints   worker.CheckpointStore
+	expiry        worker.ExpiryStore
+	embedder      worker.Embedder
+	queryEmbedder frontend.QueryEmbedder
+	sessions      storage.SessionStore
+	purger        worker.TaskPurger
+	indexes       vectorIndexer
+	completer     worker.LLMCompleter
+	profile       storage.Profile
+	closeFn       func()
 }
 
 func main() {
@@ -53,6 +62,12 @@ func main() {
 func run(args []string, logger *slog.Logger) error {
 	if len(args) > 0 && args[0] == "backfill" {
 		return runBackfill(args[1:], logger)
+	}
+	if len(args) > 0 && args[0] == "repair" {
+		return runRepair(args[1:], logger)
+	}
+	if len(args) > 0 && args[0] == "mcp" {
+		return runMCP(args[1:])
 	}
 	if len(args) > 0 && args[0] == "start" {
 		args = args[1:]
@@ -86,7 +101,7 @@ func run(args []string, logger *slog.Logger) error {
 	defer deps.closeFn()
 
 	historySvc := history.NewService(deps.events)
-	matchingSvc := matching.NewService(deps.tasks, matching.WithTaskLease(cfg.TaskLease))
+	matchingSvc := matching.NewService(deps.tasks, matching.WithTaskLease(cfg.TaskLease), matching.WithRecheckInterval(cfg.TaskRecheckInterval))
 
 	vectorPool := storage.NewPool(storage.DefaultRegistry(), deps.vector)
 	var router *storage.Router
@@ -119,24 +134,35 @@ func run(args []string, logger *slog.Logger) error {
 			Logger:      logger,
 		})
 		projector := worker.NewProjector(worker.ProjectorDeps{
-			Metadata:    deps.metadata,
-			Vector:      deps.vector,
-			VectorPool:  vectorPool,
-			Lexical:     deps.lexical,
-			Graph:       deps.graph,
-			Embedder:    deps.embedder,
-			Checkpoints: deps.checkpoints,
-			Router:      router,
+			Metadata:     deps.metadata,
+			Vector:       deps.vector,
+			VectorPool:   vectorPool,
+			Lexical:      deps.lexical,
+			Graph:        deps.graph,
+			Embedder:     deps.embedder,
+			Checkpoints:  deps.checkpoints,
+			Sessions:     deps.sessions,
+			ContextTurns: cfg.ContextTurns,
+			Router:       router,
 		})
 		runner.Register(models.QueueIndexing, projector.HandleTask)
 		reflector := worker.NewReflector(worker.ReflectorDeps{
-			Expiry:    deps.expiry,
-			Metadata:  deps.metadata,
-			History:   historySvc,
-			Matching:  matchingSvc,
-			Completer: deps.completer,
-			BatchSize: cfg.MaxBatchSize,
+			Expiry:        deps.expiry,
+			Metadata:      deps.metadata,
+			History:       historySvc,
+			Matching:      matchingSvc,
+			Completer:     deps.completer,
+			BatchSize:     cfg.MaxBatchSize,
+			Purger:        deps.purger,
+			TaskRetention: cfg.TaskRetention,
 		})
+		if deps.indexes != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				maintainVectorIndex(ctx, deps.indexes, deps.profile, cfg.VectorIndexMinRows, logger)
+			}()
+		}
 		runner.Register(models.QueueReflection, reflector.HandleTask)
 		if cfg.ReflectionInterval > 0 {
 			wg.Add(1)
@@ -196,7 +222,7 @@ func run(args []string, logger *slog.Logger) error {
 			VectorPool:     vectorPool,
 			Lexical:        deps.lexical,
 			Graph:          deps.graph,
-			Embedder:       deps.embedder,
+			Embedder:       deps.queryEmbedder,
 			Reranker:       reranker,
 			History:        historySvc,
 			Matching:       matchingSvc,
@@ -206,10 +232,15 @@ func run(args []string, logger *slog.Logger) error {
 			TenantAPIKeys:  cfg.TenantAPIKeys,
 			RateLimitRPS:   cfg.RateLimitRPS,
 			StoreTimeout:   cfg.StoreTimeout,
+			EmbedTimeout:   cfg.QueryEmbedTimeout,
 			RequestTimeout: cfg.RequestTimeout,
 			MaxBodyBytes:   cfg.MaxBodyBytes,
 			Logger:         logger,
 		})
+		defer srv.Close()
+		if deps.queryEmbedder != nil {
+			go warmEmbedder(ctx, deps.queryEmbedder, logger)
+		}
 		httpServer := &http.Server{
 			Addr:              cfg.HTTPAddr,
 			Handler:           srv.Handler(),
@@ -329,14 +360,16 @@ func runBackfill(args []string, logger *slog.Logger) error {
 	}
 
 	projector := worker.NewProjector(worker.ProjectorDeps{
-		Metadata:    deps.metadata,
-		Vector:      deps.vector,
-		VectorPool:  vectorPool,
-		Lexical:     deps.lexical,
-		Graph:       deps.graph,
-		Embedder:    deps.embedder,
-		Checkpoints: deps.checkpoints,
-		Router:      router,
+		Metadata:     deps.metadata,
+		Vector:       deps.vector,
+		VectorPool:   vectorPool,
+		Lexical:      deps.lexical,
+		Graph:        deps.graph,
+		Embedder:     deps.embedder,
+		Checkpoints:  deps.checkpoints,
+		Sessions:     deps.sessions,
+		ContextTurns: cfg.ContextTurns,
+		Router:       router,
 	})
 
 	processed, err := projector.BackfillTenant(ctx, deps.events, *tenantID, target, *batchSize)
@@ -356,9 +389,16 @@ func findProfile(profiles []storage.Profile, name string) (storage.Profile, bool
 	return storage.Profile{}, false
 }
 
-func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, func(), error) {
+type llmClients struct {
+	documents worker.Embedder
+	queries   frontend.QueryEmbedder
+	completer worker.LLMCompleter
+	close     func()
+}
+
+func initLLMClient(cfg config.Config) (llmClients, error) {
 	if cfg.EmbeddingURL == "" && cfg.EmbeddingProvider == "" {
-		return nil, nil, func() {}, nil
+		return llmClients{close: func() {}}, nil
 	}
 	llmCfg := llm.Config{
 		Provider:   cfg.EmbeddingProvider,
@@ -367,14 +407,29 @@ func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, fun
 		ChatModel:  cfg.ChatModel,
 		Dimensions: cfg.EmbeddingDimensions,
 		APIKey:     cfg.EmbeddingAPIKey,
-		Timeout:    cfg.RequestTimeout,
+		Timeout:    max(cfg.RequestTimeout, llmTimeout),
 	}
 	embedder, err := llm.DefaultRegistry().OpenEmbedder(llmCfg)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("initializing embedding provider %q: %w", cfg.EmbeddingProvider, err)
+		return llmClients{}, fmt.Errorf("initializing embedding provider %q: %w", cfg.EmbeddingProvider, err)
+	}
+	queryCfg := llmCfg
+	queryCfg.Purpose = llm.PurposeQuery
+	queryEmbedder, err := llm.DefaultRegistry().OpenEmbedder(queryCfg)
+	if err != nil {
+		return llmClients{}, fmt.Errorf("initializing query embedding provider %q: %w", cfg.EmbeddingProvider, err)
 	}
 	if cfg.EmbeddingCacheSize > 0 {
 		embedder = llm.NewCachedEmbedder(embedder, cfg.EmbeddingCacheSize)
+		queryEmbedder = llm.NewCachedEmbedder(queryEmbedder, cfg.EmbeddingCacheSize)
+	}
+	clients := llmClients{
+		documents: llm.WithPurpose(embedder, llm.PurposeDocument),
+		queries:   llm.WithPurpose(queryEmbedder, llm.PurposeQuery),
+		close: func() {
+			_ = embedder.Close()
+			_ = queryEmbedder.Close()
+		},
 	}
 	chatCfg := llmCfg
 	if cfg.ChatURL != "" {
@@ -382,34 +437,40 @@ func initLLMClient(cfg config.Config) (worker.Embedder, worker.LLMCompleter, fun
 	}
 	completer, err := llm.OpenCompleter(chatCfg)
 	if err != nil {
-		return embedder, nil, func() { _ = embedder.Close() }, nil
+		return clients, nil
 	}
-	return embedder, completer, func() {
-		_ = embedder.Close()
+	closeEmbedders := clients.close
+	clients.completer = completer
+	clients.close = func() {
+		closeEmbedders()
 		_ = completer.Close()
-	}, nil
+	}
+	return clients, nil
 }
 
 func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (runtimeDeps, error) {
-	embedder, completer, closeLLM, err := initLLMClient(cfg)
+	clients, err := initLLMClient(cfg)
 	if err != nil {
 		return runtimeDeps{}, err
 	}
 
+	closeLLM := clients.close
 	if cfg.DatabaseURL == "" {
 		logger.Warn("DATABASE_URL not set, running with ephemeral in-memory store")
 		memStore := memory.NewStore()
 		return runtimeDeps{
-			metadata:    memStore,
-			vector:      memStore,
-			lexical:     &memoryLexicalAdapter{store: memStore},
-			graph:       memStore,
-			events:      memStore,
-			tasks:       memStore,
-			checkpoints: memStore,
-			expiry:      memStore,
-			embedder:    embedder,
-			completer:   completer,
+			metadata:      memStore,
+			vector:        memStore,
+			lexical:       &memoryLexicalAdapter{store: memStore},
+			graph:         memStore,
+			events:        memStore,
+			tasks:         memStore,
+			checkpoints:   memStore,
+			expiry:        memStore,
+			embedder:      clients.documents,
+			queryEmbedder: clients.queries,
+			sessions:      memStore,
+			completer:     clients.completer,
 			profile: storage.Profile{
 				Name: cfg.DefaultProfile,
 				Vector: storage.BackendConfig{
@@ -434,14 +495,18 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 		closeLLM()
 		return runtimeDeps{}, fmt.Errorf("connecting to postgres: %w", err)
 	}
-	if err := pgStore.Migrate(startupCtx); err != nil {
+	migrateCtx, cancelMigrate := context.WithTimeout(ctx, migrationTimeout)
+	defer cancelMigrate()
+	if err := pgStore.Migrate(migrateCtx); err != nil {
 		closeLLM()
 		_ = pgStore.Close()
 		return runtimeDeps{}, fmt.Errorf("running database migrations: %w", err)
 	}
 	logger.Info("connected to postgres and applied migrations")
 
-	vectorStore := storage.VectorStore(pgStore.Vector())
+	pgVector := pgStore.Vector()
+	vectorStore := storage.VectorStore(pgVector)
+	indexes := vectorIndexer(pgVector)
 	vectorProvider := "pgvector"
 	closeVector := func() {}
 	if cfg.VectorProvider != "" && cfg.VectorProvider != "pgvector" {
@@ -452,6 +517,7 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 			return runtimeDeps{}, fmt.Errorf("opening vector store %q (check build tags): %w", cfg.VectorProvider, err)
 		}
 		vectorStore = opened
+		indexes = nil
 		vectorProvider = opened.Name()
 		closeVector = func() { _ = opened.Close() }
 	}
@@ -473,16 +539,20 @@ func initRuntimeDeps(ctx context.Context, cfg config.Config, logger *slog.Logger
 	}
 
 	return runtimeDeps{
-		metadata:    pgStore,
-		vector:      vectorStore,
-		lexical:     pgStore.Lexical(),
-		graph:       graphStore,
-		events:      pgStore,
-		tasks:       pgStore,
-		checkpoints: pgStore,
-		expiry:      pgStore,
-		embedder:    embedder,
-		completer:   completer,
+		metadata:      pgStore,
+		vector:        vectorStore,
+		lexical:       pgStore.Lexical(),
+		graph:         graphStore,
+		events:        pgStore,
+		tasks:         pgStore,
+		checkpoints:   pgStore,
+		expiry:        pgStore,
+		embedder:      clients.documents,
+		queryEmbedder: clients.queries,
+		sessions:      pgStore,
+		purger:        pgStore,
+		indexes:       indexes,
+		completer:     clients.completer,
 		profile: storage.Profile{
 			Name: cfg.DefaultProfile,
 			Vector: storage.BackendConfig{
@@ -574,8 +644,8 @@ func (a *memoryLexicalAdapter) DeleteBatch(ctx context.Context, tenantID string,
 	return a.store.DeleteLexicalBatch(ctx, tenantID, memoryIDs)
 }
 
-func (a *memoryLexicalAdapter) Search(ctx context.Context, tenantID string, text string, filter map[string]any, limit int) ([]models.ScoredHit, error) {
-	return a.store.SearchLexical(ctx, tenantID, text, filter, limit)
+func (a *memoryLexicalAdapter) Search(ctx context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
+	return a.store.SearchLexical(ctx, tenantID, query)
 }
 
 func (a *memoryLexicalAdapter) Close() error {

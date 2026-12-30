@@ -140,7 +140,7 @@ type MetadataStore interface {
 ### Query Planner Rules
 
 - `SupportsHybrid == true`: push dense + sparse query down to the backend.
-- `SupportsHybrid == false`: scatter to `VectorStore` + `LexicalStore` concurrently via `errgroup`, then fuse with Reciprocal Rank Fusion (RRF).
+- `SupportsHybrid == false`: scatter to `VectorStore` + `LexicalStore` concurrently via `errgroup`, then fuse their normalized scores.
 - `SupportsNativeFilter == false`: over-fetch and post-filter against `MetadataStore`.
 - Each store runs with its own timeout budget inside `errgroup`. If a secondary store (for example `GraphStore`) times out, return fused results from the remaining stores with `degraded_stores` populated instead of failing the request.
 

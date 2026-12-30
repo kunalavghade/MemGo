@@ -29,8 +29,9 @@ Most AI memory stacks force you to babysit **Kafka + Redis + Celery + a Vector D
 - **True Pluggability (Build-Tag Slim Binaries)** — Compile in only the backends you ship: `pgvector` (default), `ChromaDB`, `Qdrant`, `Milvus`, and `Neo4j`.
 - **Multi-Tenant Profile Routing** — Route by `(tenant_id, memory_type)` using `MEMGO_STORAGE_CONFIG` with per-profile circuit breakers and zero-downtime `memgo backfill`.
 - **Local-First AI** — Built-in `llmcpp/` client speaks `/v1/embeddings` and `/v1/chat/completions` for offline **Ollama** or **`llama.cpp`** runs (separate embedding and chat models supported).
-- **Hybrid Scatter-Gather Search** — Concurrent Vector + Lexical (`tsvector`) + Graph traversal fused with RRF, weighted by `importance`, `confidence`, and `recency`, plus optional cross-encoder `/v1/rerank` and graceful `degraded_stores` responses.
+- **Hybrid Scatter-Gather Search** — Vector and BM25 keyword scores are fused, then lifted by neighbouring turns of the same session, graph links, `importance`, `confidence`, `recency`, access frequency and user feedback, plus optional cross-encoder `/v1/rerank` and graceful `degraded_stores` responses.
 - **Built-In Dashboard & Observability** — Embedded dark-mode UI at `GET /` (zero Node/React build step), Prometheus `/metrics`, `MEMGO_API_KEY` auth, and per-tenant token-bucket rate limiting.
+- **MCP Server** — `memgo mcp` gives Claude, Cursor and other MCP clients long-term memory backed by your own database.
 - **Zero-Dependency SDKs** — Official clients for **Go**, **Python**, and **TypeScript**.
 
 ---
@@ -46,7 +47,7 @@ flowchart LR
     Matching --> Worker["Worker Service (Projector / Extractor / Conflict / Reflector)"]
     Worker -->|"Embeddings / LLM"| LLM["Ollama / llama.cpp / OpenAI-Compatible"]
     Worker -->|"Idempotent Projections"| Stores["Pluggable Storage Pool"]
-    Frontend -->|"Concurrent Read + RRF"| Stores
+    Frontend -->|"Concurrent Read + Fusion"| Stores
     subgraph Stores["Pluggable Storage Pool"]
         Vector["Vector: pgvector / ChromaDB / Qdrant / Milvus"]
         Lexical["Lexical: PostgreSQL tsvector"]
@@ -84,7 +85,24 @@ make e2e-bench    # concurrent throughput & p50/p95/p99 latency benchmark
 make simulate     # multi-tenant concurrent AI agent simulation
 ```
 
-### 4. Build with only the drivers you need
+### 4. Connect an MCP client
+
+With MemGo running, add this to your MCP client's configuration:
+
+```json
+{
+  "mcpServers": {
+    "memgo": {
+      "command": "/path/to/memgo",
+      "args": ["mcp", "--url", "http://localhost:8080", "--tenant", "00000000-0000-4000-8000-000000000001"]
+    }
+  }
+}
+```
+
+Set `MEMGO_API_KEY` in its environment if the server requires a key. Tools: `save_memory`, `search_memory`, `update_memory`, `forget_memory`, `memory_history`, `rate_memory`.
+
+### 5. Build with only the drivers you need
 
 ```bash
 go build -o bin/memgo ./cmd/memgo
@@ -97,17 +115,41 @@ go build -tags chromadb,qdrant,milvus,neo4j -o bin/memgo ./cmd/memgo
 
 ## 📊 Benchmarks
 
+### Finding the right memory (LoCoMo)
+
+All 10 LoCoMo conversations: 5,882 turns stored one memory each, and 1,982 questions scored by whether the turns that hold the answer come back in the top 10. Every system used the same text, the same `nomic-embed-text` embeddings, the same PostgreSQL and the same Apple M4 Pro.
+
+| System | Recall@10 | MRR | Search p50 | Search p95 |
+| :--- | :---: | :---: | :---: | :---: |
+| **MemGo, with `session_id`** | **0.805** | **0.569** | **5.0 ms** | **6.7 ms** |
+| MemGo, without `session_id` | 0.736 | 0.545 | 5.0 ms | 7.2 ms |
+| MemGo before this release | 0.683 | 0.488 | 19.3 ms | 28.3 ms |
+| mem0 2.2.1, with the same embedding prompts as MemGo | 0.640 | 0.471 | 15.8 ms | 19.5 ms |
+| mem0 2.2.1, default prompts | 0.603 | 0.416 | 16.0 ms | 19.5 ms |
+
+How to read this:
+
+- It measures retrieval, not the quality of final answers. mem0 ran with `infer=False`, so its LLM fact extraction was not used and is not judged here.
+- mem0 ran with spaCy keyword search on and its HNSW index off, which was its fastest setup here with identical accuracy.
+- Latencies use cached embeddings, one request at a time. MemGo was called over HTTP, mem0 in-process. With live Ollama embeddings MemGo's p50 was 27 ms, most of it spent in the model.
+- MemGo's ranking was tuned on conversations 1–5. On the untouched 6–10 it scores 0.796 with sessions and 0.731 without; mem0 scores 0.623.
+- mem0 is ahead on the 92 open-domain questions (0.446 against 0.426). Sessions do not help multi-hop questions (0.487 with, 0.498 without).
+- Only mem0 was compared. Zep, Letta and others were not tested.
+
+Reproduce it with [`benchmarks/compare_mem0.py`](benchmarks/README.md#compare-with-mem0).
+
+### Components
+
 Measured with `go test -bench=. -benchmem -benchtime=500ms` on **Apple M4 Pro**:
 
 | Benchmark | Latency | Memory / Op | Allocs / Op |
 | :--- | :---: | :---: | :---: |
-| `FuseRRF` (3×50 hits) | **10.6 µs** | 13.6 KB | 4 |
-| `ApplyRankingSignals` (50 items) | **10.1 µs** | 10.9 KB | 1 |
-| `SearchHandler` (HTTP scatter-gather, 200 docs) | **88.2 µs** | 63.9 KB | 325 |
-| `VectorSearch1000x384` (in-memory exact) | **655 µs** | 41.0 KB | 2 |
-| `CosineSimilarity384` | **505 ns** | 0 B | 0 |
-| `CosineSimilarity1536` | **3.02 µs** | 0 B | 0 |
-| `EnqueuePersist` | **676 ns** | 674 B | 2 |
+| `ApplyRankingSignals` (50 items) | **13.2 µs** | 13.6 KB | 1 |
+| `SearchHandler` (HTTP, in-memory store, 200 docs) | **167 µs** | 110.3 KB | 340 |
+| `VectorSearch1000x384` (in-memory exact) | **711 µs** | 41.0 KB | 2 |
+| `CosineSimilarity384` | **463 ns** | 0 B | 0 |
+| `CosineSimilarity1536` | **2.13 µs** | 0 B | 0 |
+| `EnqueuePersist` | **508 ns** | 673 B | 2 |
 
 ---
 
@@ -122,6 +164,12 @@ Measured with `go test -bench=. -benchmem -benchtime=500ms` on **Apple M4 Pro**:
 | **Embeddings / LLM** | — | `internal/llm/` (`openai`, `llamacpp`, `ollama`, `gemini`, `cohere`, `huggingface`) | Unit-tested |
 | **Reranker** | — | HTTP `/v1/rerank` (Cohere, BGE, vLLM) | Unit-tested |
 
+### Upgrading an existing database
+
+This release rewrites the `memories` and `memory_embeddings` tables on first start. Back up the database, stop every older MemGo process, then start the new version; searches and writes wait until the rewrite ends. Existing embeddings keep working. Older memories have no `session_id`, so they get the faster search and better ranking but not the session boost.
+
+If an older version lost memories in a crash, `memgo repair --tenant=<tenant-uuid>` restores them from the event history and retries failed tasks.
+
 Zero-downtime profile migration:
 
 ```bash
@@ -134,7 +182,7 @@ MEMGO_STORAGE_CONFIG=deployments/docker/storage-profiles.example.json \
 
 ## 🧰 SDKs
 
-All three official SDKs are **zero-dependency** and cover `create`, `get`, `update`, `delete`, `history`, `link`, `extractAsync`, and `search`:
+All three official SDKs are **zero-dependency** and cover `create`, `get`, `update`, `delete`, `history`, `link`, `extractAsync`, `feedback`, and `search`:
 
 - **Go** — [`pkg/sdk/`](pkg/sdk/client.go)
 - **Python** — [`pkg/sdk-python/`](pkg/sdk-python/memgo.py) (`urllib.request`, Python 3.8+)
@@ -176,13 +224,14 @@ results, _ := client.Search(ctx, sdk.SearchRequest{
 
 ```text
 memgo/
-├── cmd/memgo/            CLI entrypoint (start, backfill) & build-tag driver registration
+├── cmd/memgo/            CLI entrypoint (start, backfill, repair, mcp) & build-tag driver registration
 ├── doc/                  Architecture, storage, API, testing & roadmap docs
 ├── internal/
 │   ├── config/           Environment loader & validation
-│   ├── frontend/         HTTP API, scatter-gather RRF, reranker, rate limiter, UI & metrics
+│   ├── frontend/         HTTP API, hybrid search, reranker, rate limiter, UI & metrics
 │   ├── history/          Append-only event sourcing with optimistic concurrency
 │   ├── matching/         Durable SKIP LOCKED task queues, worker wake-up & lease recovery
+│   ├── mcp/              Model Context Protocol server over stdio
 │   ├── models/           Domain structs, queue/event constants & sentinel errors
 │   ├── storage/          Interfaces, registry, router, pool, circuit breaker & migrations
 │   │   ├── graph/        neo4j driver
@@ -218,4 +267,4 @@ Contributions, benchmarks, and new storage drivers are welcome! Run `make fmt &&
 
 ## 📄 License
 
-Licensed under the [Apache 2.0 License](https://opensource.org/licenses/Apache-2.0).
+Licensed under the [Apache 2.0 License](LICENSE).

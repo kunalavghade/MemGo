@@ -28,6 +28,7 @@ message Memory {
   int64 version = 7;
   int64 event_id = 8;
   string metadata_json = 9;
+  string session_id = 10;
 }
 
 message CreateMemoryRequest {
@@ -37,6 +38,7 @@ message CreateMemoryRequest {
   double importance = 4;
   double confidence = 5;
   string metadata_json = 6;
+  string session_id = 7;
 }
 
 message GetMemoryRequest {
@@ -60,6 +62,7 @@ message SearchMemoriesRequest {
   string consistency = 4;
   string memory_type = 5;
   string filter_json = 6;
+  string session_id = 7;
 }
 
 message ScoredMemory {

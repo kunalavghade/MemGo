@@ -29,8 +29,8 @@ func (a lexAdapter) UpsertBatch(ctx context.Context, t string, docs []models.Lex
 func (a lexAdapter) DeleteBatch(ctx context.Context, t string, ids []string) error {
 	return a.s.DeleteLexicalBatch(ctx, t, ids)
 }
-func (a lexAdapter) Search(ctx context.Context, t, q string, f map[string]any, l int) ([]models.ScoredHit, error) {
-	return a.s.SearchLexical(ctx, t, q, f, l)
+func (a lexAdapter) Search(ctx context.Context, t string, q storage.LexicalQuery) ([]models.ScoredHit, error) {
+	return a.s.SearchLexical(ctx, t, q)
 }
 func (a lexAdapter) Close() error { return nil }
 

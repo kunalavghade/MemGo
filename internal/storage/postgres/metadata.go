@@ -5,12 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kunalavghade/MemGo/internal/models"
 )
+
+const memoryColumns = `
+	id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''), COALESCE(session_id, ''),
+	memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
+	metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), last_accessed_at, feedback_score,
+	created_at, updated_at, expires_at`
 
 func (s *Store) Create(ctx context.Context, m models.Memory) (models.Memory, error) {
 	if err := insertMemory(ctx, s.pool, m); err != nil {
@@ -29,16 +37,16 @@ func insertMemory(ctx context.Context, q querier, m models.Memory) error {
 		INSERT INTO memories (
 			id, tenant_id, agent_id, namespace, memory_type, content,
 			importance, confidence, metadata, version, last_event_id,
-			created_at, updated_at, expires_at
+			created_at, updated_at, expires_at, session_id, feedback_score
 		) VALUES (
 			$1, $2, NULLIF($3, '')::uuid, NULLIF($4, ''), $5, $6,
 			$7, $8, $9, $10, $11,
-			$12, $13, $14
+			$12, $13, $14, NULLIF($15, ''), $16
 		)
 	`,
 		m.ID, m.TenantID, m.AgentID, m.Namespace, string(m.MemoryType), m.Content,
 		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID,
-		m.CreatedAt, m.UpdatedAt, m.ExpiresAt,
+		m.CreatedAt, m.UpdatedAt, m.ExpiresAt, m.SessionID, m.FeedbackScore,
 	)
 	if err != nil {
 		return fmt.Errorf("inserting memory %s: %w", m.ID, err)
@@ -48,10 +56,7 @@ func insertMemory(ctx context.Context, q querier, m models.Memory) error {
 
 func (s *Store) GetByID(ctx context.Context, tenantID string, memoryID string) (models.Memory, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT
-			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
-			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
+		SELECT `+memoryColumns+`
 		FROM memories
 		WHERE tenant_id = $1 AND id = $2
 	`, tenantID, memoryID)
@@ -72,10 +77,7 @@ func (s *Store) GetByIDs(ctx context.Context, tenantID string, memoryIDs []strin
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT
-			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
-			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
+		SELECT `+memoryColumns+`
 		FROM memories
 		WHERE tenant_id = $1 AND id = ANY($2::uuid[])
 	`, tenantID, memoryIDs)
@@ -119,11 +121,12 @@ func updateMemory(ctx context.Context, q querier, m models.Memory) error {
 		    metadata = $7,
 		    version = $8,
 		    last_event_id = $9,
-		    updated_at = $10
+		    updated_at = $10,
+		    expires_at = $11
 		WHERE tenant_id = $1 AND id = $2 AND version < $8
 	`,
 		m.TenantID, m.ID, string(m.MemoryType), m.Content,
-		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID, m.UpdatedAt,
+		m.Importance, m.Confidence, metadataJSON, m.Version, m.LastEventID, m.UpdatedAt, m.ExpiresAt,
 	)
 	if err != nil {
 		return fmt.Errorf("updating memory %s: %w", m.ID, err)
@@ -152,19 +155,43 @@ func deleteMemory(ctx context.Context, q querier, tenantID string, memoryID stri
 	return nil
 }
 
-func (s *Store) RecordAccess(ctx context.Context, tenantID string, memoryIDs []string) error {
-	if len(memoryIDs) == 0 {
+func (s *Store) RecordAccess(ctx context.Context, tenantID string, hitsByID map[string]int64) error {
+	if len(hitsByID) == 0 {
 		return nil
 	}
+	ids := make([]string, 0, len(hitsByID))
+	counts := make([]int64, 0, len(hitsByID))
+	for _, id := range slices.Sorted(maps.Keys(hitsByID)) {
+		ids = append(ids, id)
+		counts = append(counts, hitsByID[id])
+	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE memories
-		SET access_count = access_count + 1
-		WHERE tenant_id = $1 AND id = ANY($2::uuid[])
-	`, tenantID, memoryIDs)
+		UPDATE memories AS m
+		SET access_count = m.access_count + seen.hits, last_accessed_at = NOW()
+		FROM unnest($2::uuid[], $3::bigint[]) AS seen(id, hits)
+		WHERE m.tenant_id = $1 AND m.id = seen.id
+	`, tenantID, ids, counts)
 	if err != nil {
 		return fmt.Errorf("recording memory access batch: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) RecordFeedback(ctx context.Context, tenantID string, memoryID string, signal float64, weight float64) (float64, error) {
+	var score float64
+	err := s.pool.QueryRow(ctx, `
+		UPDATE memories
+		SET feedback_score = feedback_score + $4 * ($3 - feedback_score)
+		WHERE tenant_id = $1 AND id = $2
+		RETURNING feedback_score
+	`, tenantID, memoryID, signal, weight).Scan(&score)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, models.ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("recording feedback for memory %s: %w", memoryID, err)
+	}
+	return score, nil
 }
 
 func (s *Store) WipeTenant(ctx context.Context, tenantID string) (int64, error) {
@@ -238,10 +265,7 @@ func (s *Store) ListExpired(ctx context.Context, now time.Time, limit int) ([]mo
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT
-			id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''),
-			memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
-			metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), created_at, updated_at, expires_at
+		SELECT `+memoryColumns+`
 		FROM memories
 		WHERE expires_at IS NOT NULL AND expires_at <= $1
 		ORDER BY expires_at ASC
@@ -273,9 +297,10 @@ func scanMemory(row pgx.Row) (models.Memory, error) {
 		metadataJSON []byte
 	)
 	err := row.Scan(
-		&m.ID, &m.TenantID, &m.AgentID, &m.Namespace,
+		&m.ID, &m.TenantID, &m.AgentID, &m.Namespace, &m.SessionID,
 		&memoryType, &m.Content, &m.Importance, &m.Confidence,
-		&metadataJSON, &m.Version, &m.LastEventID, &m.AccessCount, &m.CreatedAt, &m.UpdatedAt, &m.ExpiresAt,
+		&metadataJSON, &m.Version, &m.LastEventID, &m.AccessCount, &m.LastAccessedAt, &m.FeedbackScore,
+		&m.CreatedAt, &m.UpdatedAt, &m.ExpiresAt,
 	)
 	if err != nil {
 		return models.Memory{}, err

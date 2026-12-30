@@ -130,7 +130,7 @@ func TestStoreLifecycleAndCaching(t *testing.T) {
 	hits, err := store.Search(ctx, spec, storage.VectorQuery{
 		Embedding: []float32{0.5, 0.5},
 		Limit:     2,
-		Filter:    map[string]any{"memory_type": "semantic"},
+		Scope:     models.SearchScope{Metadata: map[string]any{"memory_type": "semantic"}},
 	})
 	if err != nil {
 		t.Fatalf("search: %v", err)

@@ -29,14 +29,16 @@ type VectorPool interface {
 }
 
 type ProjectorDeps struct {
-	Metadata    storage.MetadataStore
-	Vector      storage.VectorStore
-	VectorPool  VectorPool
-	Lexical     storage.LexicalStore
-	Graph       storage.GraphStore
-	Embedder    Embedder
-	Checkpoints CheckpointStore
-	Router      *storage.Router
+	Metadata     storage.MetadataStore
+	Vector       storage.VectorStore
+	VectorPool   VectorPool
+	Lexical      storage.LexicalStore
+	Graph        storage.GraphStore
+	Embedder     Embedder
+	Checkpoints  CheckpointStore
+	Sessions     storage.SessionStore
+	ContextTurns int
+	Router       *storage.Router
 }
 
 type Projector struct {
@@ -125,11 +127,7 @@ func (p *Projector) BackfillTenant(ctx context.Context, events EventReader, tena
 					return processed, err
 				}
 			} else {
-				mem, err := p.deps.Metadata.GetByID(ctx, tenantID, ev.MemoryID)
-				if err != nil {
-					return processed, fmt.Errorf("loading memory %s during backfill: %w", ev.MemoryID, err)
-				}
-				if err := p.upsertToIndexes(ctx, profile, mem); err != nil {
+				if err := p.backfillMemory(ctx, profile, tenantID, ev.MemoryID); err != nil {
 					return processed, err
 				}
 			}
@@ -149,6 +147,17 @@ func (p *Projector) BackfillTenant(ctx context.Context, events EventReader, tena
 	return processed, nil
 }
 
+func (p *Projector) backfillMemory(ctx context.Context, profile storage.Profile, tenantID string, memoryID string) error {
+	mem, err := p.deps.Metadata.GetByID(ctx, tenantID, memoryID)
+	if errors.Is(err, models.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("loading memory %s during backfill: %w", memoryID, err)
+	}
+	return p.upsertToIndexes(ctx, profile, mem)
+}
+
 func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile, mem models.Memory) error {
 	if p.deps.Lexical != nil {
 		err := p.deps.Lexical.UpsertBatch(ctx, mem.TenantID, []models.LexicalDoc{{
@@ -166,12 +175,9 @@ func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile
 
 	vector := p.vectorStore(profile.Name)
 	if vector != nil && p.deps.Embedder != nil {
-		vectors, err := p.deps.Embedder.EmbedBatch(ctx, []string{mem.Content})
+		embedding, err := p.embedMemory(ctx, mem)
 		if err != nil {
-			return fmt.Errorf("embedding memory %s: %w", mem.ID, err)
-		}
-		if len(vectors) != 1 || len(vectors[0]) == 0 {
-			return fmt.Errorf("embedder returned invalid vector for memory %s", mem.ID)
+			return err
 		}
 		spec := p.indexSpec(profile, mem.TenantID)
 		err = vector.UpsertBatch(ctx, spec, []storage.VectorRecord{{
@@ -179,7 +185,7 @@ func (p *Projector) upsertToIndexes(ctx context.Context, profile storage.Profile
 			TenantID:   mem.TenantID,
 			MemoryType: mem.MemoryType,
 			Version:    mem.Version,
-			Embedding:  vectors[0],
+			Embedding:  embedding,
 			Metadata:   mem.Metadata,
 		}})
 		if err != nil {

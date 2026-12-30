@@ -225,7 +225,7 @@ func (s *Store) Search(ctx context.Context, spec storage.IndexSpec, query storag
 		"limit":          limit,
 		"outputFields":   []string{"id"},
 	}
-	if expr := buildFilterExpr(spec, query.Filter); expr != "" {
+	if expr := buildFilterExpr(spec, query.Scope.Metadata); expr != "" {
 		body["filter"] = expr
 	}
 

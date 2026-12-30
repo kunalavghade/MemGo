@@ -96,7 +96,7 @@ Handles high-dimensional embeddings and ANN search with batch-first writes (`Ups
 *   **Pluggable Options:** `Qdrant`, `Milvus`, `ChromaDB`, `Pinecone`, `Weaviate`
 
 ### 2. Lexical Search Interface (`LexicalStore`)
-Handles BM25 / exact-match retrieval for IDs, names, and error codes. When a `VectorStore` lacks native hybrid search, the Frontend scatters to both stores and merges with Reciprocal Rank Fusion (RRF).
+Handles BM25 / exact-match retrieval for IDs, names, and error codes. When a `VectorStore` lacks native hybrid search, the Frontend scatters to both stores and fuses their normalized scores.
 *   **Default:** PostgreSQL `tsvector`
 *   **Pluggable Options:** Native sparse/hybrid (`Qdrant`, `Milvus`, `Weaviate`), `OpenSearch`, `Meilisearch`
 
@@ -136,7 +136,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Build pipeline: `New Memory → Vector Search → Duplicate threshold → QueueConflict` inside `Extractor`.
 
 ### Phase 6: Memory Ranking
-- [ ] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback` (RRF + importance + confidence + recency + frequency done; feedback pending).
+- [x] Calculate dynamic scores based on: `semantic_similarity + importance + confidence + recency + frequency + feedback`.
 - [x] Redis/Dragonfly caching layer or in-memory LRU cache (`llm.NewCachedEmbedder`, `MEMGO_EMBEDDING_CACHE_SIZE`).
 
 ### Phase 7: Pluggable Storage & Scatter-Gather Retrieval Pipeline
@@ -144,7 +144,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 - [x] Replace inline dual-writes with event-driven index projections tracked via `projection_checkpoints` (supporting `eventual` and `session`/`strong` read consistency).
 - [x] Add named storage profiles and `(tenant_id, memory_type)` routing with zero-downtime backfill support (`BackfillTenant`).
 - [x] Scatter-gather in the Frontend service with per-store timeouts and `degraded_stores` partial responses across Vector, Lexical, and Graph stores.
-- [x] Build hybrid RRF fusion, cross-encoder reranking (`HTTPReranker`), and context building.
+- [x] Build hybrid score fusion, session-neighbour boosts, cross-encoder reranking (`HTTPReranker`), and context building.
 
 ### Phase 8: Background Reflection (Cron Workers)
 - [x] Built-in cron-like scheduling in the Worker service (`MEMGO_REFLECTION_INTERVAL`).
@@ -152,7 +152,8 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 9: Forgetting Policies
 - [x] Background garbage collection sweeps for TTLs (`Reflector.SweepExpired`).
-- [ ] Implement explicit "forget", storage quotas, and access frequency decay.
+- [x] Explicit "forget" (`DELETE`, MCP `forget_memory`) and access frequency decay.
+- [ ] Storage quotas.
 
 ### Phase 10: Knowledge Graph Generation
 - [x] Extract entity relationships alongside facts in `Extractor` and persist via `GraphStore.UpsertEdges`.
@@ -169,6 +170,7 @@ Instead of forcing one global backend across every workload, named **storage pro
 
 ### Phase 14 & 15: Providers & Integrations
 - [x] **LLMs:** OpenAI, Claude, Gemini, Grok, Ollama, llama.cpp (local via `llmcpp/`), Cohere, HuggingFace.
+- [x] **MCP:** `memgo mcp` stdio server.
 - [ ] **Frameworks:** LangChain, LangGraph, LlamaIndex, CrewAI, AutoGen, Haystack, Mastra.
 
 ### Phase 16: High-Throughput APIs
@@ -202,6 +204,7 @@ CREATE TABLE memories (
     tenant_id UUID NOT NULL,
     agent_id UUID,
     namespace TEXT,
+    session_id TEXT,
     memory_type TEXT NOT NULL,
     content TEXT NOT NULL,
     importance FLOAT,
@@ -211,16 +214,21 @@ CREATE TABLE memories (
     last_event_id BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ
+    expires_at TIMESTAMPTZ,
+    access_count BIGINT NOT NULL DEFAULT 0,
+    last_accessed_at TIMESTAMPTZ,
+    feedback_score FLOAT NOT NULL DEFAULT 0,
+    content_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED
 );
 
 -- Optional Local Embeddings (pgvector backend only; versioned per model)
 CREATE TABLE memory_embeddings (
     memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    tenant_id UUID NOT NULL,
     model_id TEXT NOT NULL,
     dimensions INT NOT NULL,
     metric TEXT NOT NULL,
-    embedding VECTOR,
+    embedding HALFVEC,
     version BIGINT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (memory_id, model_id)

@@ -211,11 +211,15 @@ func openCohere(cfg Config) (Embedder, error) {
 				Float [][]float32 `json:"float"`
 			} `json:"embeddings"`
 		}
+		inputType := "search_document"
+		if cfg.Purpose == PurposeQuery {
+			inputType = "search_query"
+		}
 		headers := map[string]string{"Authorization": "Bearer " + h.apiKey}
 		body := map[string]any{
 			"model":           h.model,
 			"texts":           texts,
-			"input_type":      "search_document",
+			"input_type":      inputType,
 			"embedding_types": []string{"float"},
 		}
 		err := h.postJSON(ctx, "/v2/embed", headers, body, &resp)

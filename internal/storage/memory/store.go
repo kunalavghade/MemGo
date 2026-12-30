@@ -109,17 +109,32 @@ func (s *Store) Delete(_ context.Context, tenantID string, memoryID string) erro
 	return nil
 }
 
-func (s *Store) RecordAccess(_ context.Context, tenantID string, memoryIDs []string) error {
+func (s *Store) RecordAccess(_ context.Context, tenantID string, hitsByID map[string]int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, id := range memoryIDs {
+	now := time.Now().UTC()
+	for id, hits := range hitsByID {
 		key := memoryKey(tenantID, id)
 		if m, ok := s.memories[key]; ok {
-			m.AccessCount++
+			m.AccessCount += hits
+			m.LastAccessedAt = &now
 			s.memories[key] = m
 		}
 	}
 	return nil
+}
+
+func (s *Store) RecordFeedback(_ context.Context, tenantID string, memoryID string, signal float64, weight float64) (float64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := memoryKey(tenantID, memoryID)
+	m, ok := s.memories[key]
+	if !ok {
+		return 0, models.ErrNotFound
+	}
+	m.FeedbackScore += weight * (signal - m.FeedbackScore)
+	s.memories[key] = m
+	return m.FeedbackScore, nil
 }
 
 func (s *Store) WipeTenant(_ context.Context, tenantID string) (int64, error) {
@@ -282,9 +297,10 @@ func (s *Store) Search(_ context.Context, spec storage.IndexSpec, query storage.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	source := "vector:" + s.Name()
+	now := time.Now().UTC()
 	hits := make([]models.ScoredHit, 0, len(s.vectors))
 	for _, rec := range s.vectors {
-		if rec.TenantID != spec.TenantID {
+		if rec.TenantID != spec.TenantID || !s.inScopeLocked(rec.TenantID, rec.MemoryID, query.Scope, now) {
 			continue
 		}
 		score := cosineSimilarity(query.Embedding, rec.Embedding)
@@ -319,16 +335,17 @@ func (s *Store) DeleteLexicalBatch(_ context.Context, tenantID string, memoryIDs
 	return nil
 }
 
-func (s *Store) SearchLexical(_ context.Context, tenantID string, text string, _ map[string]any, limit int) ([]models.ScoredHit, error) {
+func (s *Store) SearchLexical(_ context.Context, tenantID string, query storage.LexicalQuery) ([]models.ScoredHit, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	terms := strings.Fields(strings.ToLower(text))
+	terms := strings.Fields(strings.ToLower(query.Text))
 	if len(terms) == 0 {
 		return nil, nil
 	}
+	now := time.Now().UTC()
 	hits := make([]models.ScoredHit, 0)
 	for _, doc := range s.docs {
-		if doc.TenantID != tenantID {
+		if doc.TenantID != tenantID || !s.inScopeLocked(tenantID, doc.MemoryID, query.Scope, now) {
 			continue
 		}
 		lower := strings.ToLower(doc.Content)
@@ -347,7 +364,7 @@ func (s *Store) SearchLexical(_ context.Context, tenantID string, text string, _
 			Source:   "lexical:" + s.Name(),
 		})
 	}
-	return sortAndLimit(hits, limit), nil
+	return sortAndLimit(hits, query.Limit), nil
 }
 
 func (s *Store) UpsertEdges(_ context.Context, tenantID string, edges []models.Edge) error {
@@ -434,7 +451,17 @@ func (s *Store) Traverse(_ context.Context, tenantID string, startIDs []string, 
 func (s *Store) GetCheckpoint(_ context.Context, profileName string, tenantID string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.checkpoints[memoryKey(profileName, tenantID)], nil
+	checkpoint := s.checkpoints[memoryKey(profileName, tenantID)]
+	for _, id := range s.taskSeq {
+		task := s.tasks[id]
+		if task.QueueName != models.QueueIndexing || task.Payload["tenant_id"] != tenantID {
+			continue
+		}
+		if eventID, ok := task.Payload["event_id"].(int64); ok && isUnfinished(task) {
+			checkpoint = min(checkpoint, eventID-1)
+		}
+	}
+	return checkpoint, nil
 }
 
 func (s *Store) AdvanceCheckpoint(_ context.Context, profileName string, tenantID string, eventID int64, _ string) error {
@@ -445,6 +472,15 @@ func (s *Store) AdvanceCheckpoint(_ context.Context, profileName string, tenantI
 		s.checkpoints[key] = eventID
 	}
 	return nil
+}
+
+func isUnfinished(task models.Task) bool {
+	return task.Status == models.TaskStatusPending || task.Status == models.TaskStatusRunning
+}
+
+func (s *Store) inScopeLocked(tenantID string, memoryID string, scope models.SearchScope, now time.Time) bool {
+	m, ok := s.memories[memoryKey(tenantID, memoryID)]
+	return !ok || scope.Matches(m, now)
 }
 
 func memoryKey(tenantID string, memoryID string) string {

@@ -18,6 +18,8 @@ import (
 
 var validModelID = regexp.MustCompile(`^[a-zA-Z0-9._:/-]+$`)
 
+const maxIndexedDimensions = 4000
+
 type VectorStore struct {
 	pool *pgxpool.Pool
 }
@@ -39,12 +41,65 @@ func (v *VectorStore) Capabilities() storage.Capabilities {
 }
 
 func (v *VectorStore) EnsureIndex(ctx context.Context, spec storage.IndexSpec) error {
-	query, err := buildHNSWIndexSQL(spec)
+	name, query, err := buildHNSWIndexSQL(spec)
 	if err != nil {
 		return err
 	}
-	if _, err := v.pool.Exec(ctx, query); err != nil {
+	conn, err := v.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquiring connection for pgvector index: %w", err)
+	}
+	defer conn.Release()
+
+	var locked bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtext($1))`, name).Scan(&locked); err != nil {
+		return fmt.Errorf("locking pgvector index %s: %w", name, err)
+	}
+	if !locked {
+		return nil
+	}
+	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, name) }()
+
+	if err := dropUnfinishedIndex(ctx, conn, name); err != nil {
+		return err
+	}
+	if _, err := conn.Exec(ctx, query); err != nil {
 		return fmt.Errorf("creating pgvector index for model %s: %w", spec.ModelID, err)
+	}
+	return nil
+}
+
+func (v *VectorStore) EnsureIndexAbove(ctx context.Context, spec storage.IndexSpec, minRows int) (bool, error) {
+	if spec.Dimensions > maxIndexedDimensions {
+		return false, nil
+	}
+	var rows int
+	err := v.pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM (SELECT 1 FROM memory_embeddings WHERE model_id = $1 AND dimensions = $2 LIMIT $3) AS sample
+	`, spec.ModelID, spec.Dimensions, minRows).Scan(&rows)
+	if err != nil {
+		return false, fmt.Errorf("counting embeddings for model %s: %w", spec.ModelID, err)
+	}
+	if rows < minRows {
+		return false, nil
+	}
+	return true, v.EnsureIndex(ctx, spec)
+}
+
+func dropUnfinishedIndex(ctx context.Context, conn *pgxpool.Conn, name string) error {
+	var isUnfinished bool
+	err := conn.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass($1) AND NOT indisvalid)
+	`, name).Scan(&isUnfinished)
+	if err != nil {
+		return fmt.Errorf("checking pgvector index %s: %w", name, err)
+	}
+	if !isUnfinished {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
+		return fmt.Errorf("dropping unfinished pgvector index %s: %w", name, err)
 	}
 	return nil
 }
@@ -56,8 +111,8 @@ func (v *VectorStore) UpsertBatch(ctx context.Context, spec storage.IndexSpec, r
 	batch := &pgx.Batch{}
 	for _, rec := range records {
 		batch.Queue(`
-			INSERT INTO memory_embeddings (memory_id, model_id, dimensions, metric, embedding, version, updated_at)
-			VALUES ($1, $2, $3, $4, $5::vector, $6, NOW())
+			INSERT INTO memory_embeddings (memory_id, model_id, dimensions, metric, embedding, version, tenant_id, updated_at)
+			VALUES ($1, $2, $3, $4, $5::halfvec, $6, $7, NOW())
 			ON CONFLICT (memory_id, model_id) DO UPDATE
 			SET dimensions = EXCLUDED.dimensions,
 			    metric = EXCLUDED.metric,
@@ -65,7 +120,7 @@ func (v *VectorStore) UpsertBatch(ctx context.Context, spec storage.IndexSpec, r
 			    version = EXCLUDED.version,
 			    updated_at = NOW()
 			WHERE memory_embeddings.version <= EXCLUDED.version
-		`, rec.MemoryID, spec.ModelID, len(rec.Embedding), string(spec.Metric), formatVector(rec.Embedding), rec.Version)
+		`, rec.MemoryID, spec.ModelID, len(rec.Embedding), string(spec.Metric), formatVector(rec.Embedding), rec.Version, spec.TenantID)
 	}
 	results := v.pool.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()
@@ -100,29 +155,35 @@ func (v *VectorStore) Search(ctx context.Context, spec storage.IndexSpec, query 
 	if limit <= 0 {
 		limit = 10
 	}
-	filterJSON, err := marshalMap(query.Filter)
-	if err != nil {
-		return nil, fmt.Errorf("encoding vector filter: %w", err)
-	}
 	dim := spec.Dimensions
 	if dim <= 0 {
 		dim = len(query.Embedding)
 	}
+	if !validModelID.MatchString(spec.ModelID) {
+		return nil, fmt.Errorf("invalid model_id %q: %w", spec.ModelID, models.ErrInvalidInput)
+	}
 	op, scoreExpr := distanceOperator(spec.Metric, dim)
+	args := []any{spec.TenantID, formatVector(query.Embedding), limit}
+	scopeSQL := ""
+	if !query.Scope.IsEmpty() {
+		filter, scopedArgs, err := scopeFilter("m", query.Scope, args)
+		if err != nil {
+			return nil, err
+		}
+		args = scopedArgs
+		scopeSQL = "AND EXISTS (SELECT 1 FROM memories m WHERE m.tenant_id = $1 AND m.id = e.memory_id" + filter + ")"
+	}
 
-	sqlQuery := fmt.Sprintf(`
+	rows, err := v.pool.Query(ctx, fmt.Sprintf(`
 		SELECT e.memory_id::text, %s AS score
 		FROM memory_embeddings e
-		JOIN memories m ON m.id = e.memory_id
-		WHERE m.tenant_id = $1
-		  AND e.model_id = $2
-		  AND e.dimensions = $3
-		  AND ($4::jsonb = '{}'::jsonb OR m.metadata @> $4::jsonb)
-		ORDER BY (e.embedding::vector(%d)) %s ($5::vector(%d))
-		LIMIT $6
-	`, scoreExpr, dim, op, dim)
-
-	rows, err := v.pool.Query(ctx, sqlQuery, spec.TenantID, spec.ModelID, dim, filterJSON, formatVector(query.Embedding), limit)
+		WHERE e.tenant_id = $1
+		  AND e.model_id = '%s'
+		  AND e.dimensions = %d
+		  %s
+		ORDER BY (e.embedding::halfvec(%d)) %s ($2::halfvec(%d))
+		LIMIT $3
+	`, scoreExpr, spec.ModelID, dim, scopeSQL, dim, op, dim), args...)
 	if err != nil {
 		return nil, fmt.Errorf("searching pgvector: %w", err)
 	}
@@ -147,33 +208,33 @@ func (v *VectorStore) Close() error {
 	return nil
 }
 
-func buildHNSWIndexSQL(spec storage.IndexSpec) (string, error) {
+func buildHNSWIndexSQL(spec storage.IndexSpec) (string, string, error) {
 	if !validModelID.MatchString(spec.ModelID) {
-		return "", fmt.Errorf("invalid model_id %q: %w", spec.ModelID, models.ErrInvalidInput)
+		return "", "", fmt.Errorf("invalid model_id %q: %w", spec.ModelID, models.ErrInvalidInput)
 	}
-	if spec.Dimensions <= 0 || spec.Dimensions > 16000 {
-		return "", fmt.Errorf("invalid dimensions %d: %w", spec.Dimensions, models.ErrInvalidInput)
+	if spec.Dimensions <= 0 || spec.Dimensions > maxIndexedDimensions {
+		return "", "", fmt.Errorf("invalid dimensions %d: %w", spec.Dimensions, models.ErrInvalidInput)
 	}
 	opClass, ok := metricOpClass(spec.Metric)
 	if !ok {
-		return "", fmt.Errorf("unsupported metric %q: %w", spec.Metric, models.ErrInvalidInput)
+		return "", "", fmt.Errorf("unsupported metric %q: %w", spec.Metric, models.ErrInvalidInput)
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", spec.ModelID, spec.Dimensions, spec.Metric)))
-	idxName := "idx_mem_emb_hnsw_" + hex.EncodeToString(sum[:6])
-	return fmt.Sprintf(
-		"CREATE INDEX IF NOT EXISTS %s ON memory_embeddings USING hnsw ((embedding::vector(%d)) %s) WHERE model_id = '%s' AND dimensions = %d",
-		idxName, spec.Dimensions, opClass, spec.ModelID, spec.Dimensions,
+	name := "idx_mem_emb_hnsw_" + hex.EncodeToString(sum[:6])
+	return name, fmt.Sprintf(
+		"CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON memory_embeddings USING hnsw ((embedding::halfvec(%d)) %s) WHERE model_id = '%s' AND dimensions = %d",
+		name, spec.Dimensions, opClass, spec.ModelID, spec.Dimensions,
 	), nil
 }
 
 func metricOpClass(metric storage.DistanceMetric) (string, bool) {
 	switch metric {
 	case storage.MetricCosine, "":
-		return "vector_cosine_ops", true
+		return "halfvec_cosine_ops", true
 	case storage.MetricDot:
-		return "vector_ip_ops", true
+		return "halfvec_ip_ops", true
 	case storage.MetricL2:
-		return "vector_l2_ops", true
+		return "halfvec_l2_ops", true
 	default:
 		return "", false
 	}
@@ -182,11 +243,11 @@ func metricOpClass(metric storage.DistanceMetric) (string, bool) {
 func distanceOperator(metric storage.DistanceMetric, dim int) (string, string) {
 	switch metric {
 	case storage.MetricDot:
-		return "<#>", fmt.Sprintf("-(e.embedding::vector(%d) <#> $5::vector(%d))", dim, dim)
+		return "<#>", fmt.Sprintf("-(e.embedding::halfvec(%d) <#> $2::halfvec(%d))", dim, dim)
 	case storage.MetricL2:
-		return "<->", fmt.Sprintf("1.0 / (1.0 + (e.embedding::vector(%d) <-> $5::vector(%d)))", dim, dim)
+		return "<->", fmt.Sprintf("1.0 / (1.0 + (e.embedding::halfvec(%d) <-> $2::halfvec(%d)))", dim, dim)
 	default:
-		return "<=>", fmt.Sprintf("1.0 - (e.embedding::vector(%d) <=> $5::vector(%d))", dim, dim)
+		return "<=>", fmt.Sprintf("1.0 - (e.embedding::halfvec(%d) <=> $2::halfvec(%d))", dim, dim)
 	}
 }
 
