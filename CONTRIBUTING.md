@@ -16,6 +16,7 @@ make test
 | `make test` | Unit tests with the race detector |
 | `make lint` | `golangci-lint` with the rules in `.golangci.yml` |
 | `make compose-up test-integration` | Queries against a real Postgres |
+| `./memgo.sh test` | The whole system in Docker, with local models and forced crashes |
 | `make test-all` | Vet, unit tests, SDKs and Helm |
 | `make test-java` | Java SDK, needs Maven and Java 17 |
 

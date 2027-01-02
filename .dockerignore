@@ -1,0 +1,16 @@
+.git
+.github
+.memgo-local
+.env*
+bin
+benchmarks
+deployments
+doc
+memorybench-test
+pkg/sdk-java
+pkg/sdk-python
+pkg/sdk-ts
+tests
+**/node_modules
+**/.venv
+**/__pycache__

@@ -1,0 +1,77 @@
+name: memgo-local
+
+x-memgo: &memgo
+  image: memgo-local:latest
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  depends_on:
+    postgres:
+      condition: service_healthy
+  logging:
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-environment: &environment
+  DATABASE_URL: "postgres://memgo:${LOCAL_POSTGRES_PASSWORD:?run ./memgo.sh start}@postgres:5432/memgo?sslmode=disable"
+  MEMGO_API_KEY: "${LOCAL_API_KEY:?run ./memgo.sh start}"
+  MEMGO_TENANT_API_KEYS: "${LOCAL_TENANT}:${LOCAL_TENANT_KEY},${LOCAL_TENANT}:${LOCAL_READER_KEY}:reader"
+  MEMGO_TENANT_MEMORY_QUOTAS: "${LOCAL_QUOTA_TENANT}:3"
+  MEMGO_EMBEDDING_PROVIDER: ollama
+  MEMGO_EMBEDDING_URL: "${LOCAL_OLLAMA_URL}"
+  MEMGO_EMBEDDING_MODEL: "${LOCAL_EMBED_MODEL}"
+  MEMGO_EMBEDDING_DIMENSIONS: "${LOCAL_EMBED_DIMENSIONS}"
+  MEMGO_CHAT_MODEL: "${LOCAL_CHAT_MODEL}"
+  MEMGO_METRICS_ADDR: ":9102"
+  MEMGO_TASK_LEASE: "15s"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: memgo
+      POSTGRES_PASSWORD: "${LOCAL_POSTGRES_PASSWORD}"
+      POSTGRES_DB: memgo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memgo -d memgo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *memgo
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile
+    command: ["start", "--role=frontend"]
+    environment:
+      <<: *environment
+      MEMGO_HTTP_ADDR: ":8080"
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8080}:8080"
+      - "127.0.0.1:${LOCAL_GRPC_PORT:-9090}:9090"
+
+  worker:
+    <<: *memgo
+    command: ["start", "--role=worker"]
+    environment:
+      <<: *environment
+    deploy:
+      replicas: 2
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LOCAL_OLLAMA_PORT:-11435}:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+volumes:
+  pgdata:
+  ollama_models:

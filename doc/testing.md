@@ -15,6 +15,8 @@ Every MemGo workflow — unit tests, live databases, local LLM inference, benchm
 | Start MemGo + Postgres + optional profile | `POSTGRES_PORT=5433 PROFILE=<name> make compose-profile` |
 | Stop all Compose containers | `make compose-down` |
 | Live Postgres + `pgvector` integration tests | `DATABASE_URL=... make test-integration` |
+| Whole system in Docker with local models | `./memgo.sh test` |
+| Speed and accuracy | `./memgo.sh benchmark` |
 | Live ChromaDB / Qdrant / Weaviate / Milvus / Neo4j tests | `make smoke-up && make test-smoke && make smoke-down` |
 | Run 10-step HTTP E2E check | `make e2e` |
 | Run concurrent HTTP benchmark | `make e2e-bench` |

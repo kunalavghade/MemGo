@@ -61,6 +61,26 @@ flowchart LR
 
 ## ⚡ Quickstart
 
+### Run everything locally
+
+You need Docker, Python 3 and, ideally, [Ollama](https://ollama.com). Without Ollama the script runs it in Docker, which downloads several GB and is slower on a Mac. On Linux it always runs in Docker unless you set `MEMGO_LLM=host`; Ollama must then listen on an address containers can reach, such as `OLLAMA_HOST=0.0.0.0`.
+
+```bash
+./memgo.sh start
+```
+
+```bash
+./memgo.sh test
+```
+
+```bash
+./memgo.sh benchmark
+```
+
+`start` runs Postgres, the API and two workers in Docker, protected by generated keys, with local models. `test` checks the running system end to end and restarts parts of it on purpose. `benchmark` measures speed, whether the right memory is found, and whether a local model answers correctly from it. `./memgo.sh stop` stops everything and keeps your data.
+
+If port 8080 is taken: `MEMGO_PORT=8090 MEMGO_GRPC_PORT=9190 ./memgo.sh start`.
+
 ### 1. Zero-infra local run (in-memory)
 
 ```bash
@@ -263,6 +283,8 @@ memgo/
 │   ├── sdk-java/         Java SDK
 │   ├── sdk-python/       Python SDK & framework adapters
 │   └── sdk-ts/           TypeScript SDK
+├── memgo.sh              Start, test and benchmark the whole system locally
+├── tests/e2e/            End-to-end tests used by memgo.sh
 ├── scripts/              start.sh, setup-llm.sh, e2e.sh, bench.sh, simulate.sh
 ├── deployments/
 │   ├── docker/           Dockerfile, docker-compose.yml, smoke overlay & sample config

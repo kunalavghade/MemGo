@@ -5,6 +5,27 @@ Zero-dependency Python 3 evaluation suite for benchmarking MemGo's retrieval qua
 - **[LoCoMo](https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json)** (`snap-research/locomo`)
 - **[LongMemEval](https://github.com/xiaowu0162/LongMemEval)** (`xiaowu0162/longmemeval-cleaned`)
 
+## The short way
+
+```bash
+./memgo.sh benchmark
+```
+
+It uses two conversations and 60 graded answers. `--full` uses all ten and 300 answers; `--no-answers` skips the language model. The report goes to `benchmarks/reports/benchmark.md`.
+
+- **Finding the right memory** is Recall@10: the share of a question's evidence that appears in the ten results.
+- **Answering correctly** has a local model answer from those results and grades it with the same model. The score depends on that model, so only compare runs that used the same one. Questions with no answer in the conversation are left out.
+
+Full run on 2 January 2027, on an Apple M4 Pro with 24 GB of memory, in about 8 minutes:
+
+| Measure | Result |
+|---|---|
+| Finding the right memory | Recall@10 80.6%, MRR 0.569, 1,982 questions |
+| Answering correctly | 51.7% of 300 questions, answered and graded by `gemma4:latest` |
+| Search, one at a time | p50 19.0 ms, p95 25.5 ms, including the embedding |
+
+The answer score carries a margin of about 6 points either way at this sample size. Close other heavy programs first: the answer model, Docker and a build together can use up 24 GB.
+
 ## Quickstart
 
 ### 1. Download Datasets

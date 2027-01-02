@@ -1,4 +1,4 @@
-.PHONY: fmt vet lint test test-all test-java test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up bench-download bench-locomo bench-longmemeval
+.PHONY: fmt vet lint test test-all test-local test-java test-docker test-integration test-smoke smoke-up smoke-down build build-all helm-lint helm-template compose-up compose-profile compose-down stack-up stack-down stack-ps stack-logs run run-full e2e e2e-bench simulate llm-up bench-download bench-locomo bench-longmemeval
 
 MODE ?= memory
 PROFILE ?= ollama
@@ -33,6 +33,9 @@ test-java:
 
 lint:
 	golangci-lint run ./...
+
+test-local:
+	./memgo.sh test
 
 test-docker: e2e simulate e2e-bench
 
