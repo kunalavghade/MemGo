@@ -2,6 +2,8 @@
 
 Bug fixes, drivers, SDKs, docs and benchmarks are all welcome. For anything large, open an issue first so we can agree on the shape.
 
+New to the project? [How MemGo works](doc/design/README.md) explains every part with diagrams.
+
 ## Set up
 
 You need Go 1.25. Docker is only needed for the Postgres tests.
