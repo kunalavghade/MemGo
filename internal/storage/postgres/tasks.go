@@ -61,7 +61,7 @@ func (s *Store) ClaimNext(ctx context.Context, queueName string, lease time.Dura
 		return models.Task{}, models.ErrQueueEmpty
 	}
 	if err != nil {
-		return models.Task{}, fmt.Errorf("claiming task from queue %s: %w", queueName, err)
+		return models.Task{}, fmt.Errorf("claiming task: %w", err)
 	}
 	task.Status = models.TaskStatus(status)
 	if len(payloadJSON) > 0 {

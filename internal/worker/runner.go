@@ -17,6 +17,8 @@ import (
 const (
 	ackTimeout             = 5 * time.Second
 	leaseRenewalsPerPeriod = 3
+	maxPollBackoff         = 5 * time.Second
+	briefPollFailures      = 5
 
 	outcomeCompleted   = "completed"
 	outcomeFailed      = "failed"
@@ -100,6 +102,7 @@ func (r *Runner) Run(ctx context.Context) error {
 }
 
 func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler, sem chan struct{}, wg *sync.WaitGroup) {
+	failures := 0
 	for {
 		if ctx.Err() != nil {
 			return
@@ -109,17 +112,24 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 		task, err := r.matching.Poll(pollCtx, queueName)
 		cancel()
 
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				continue
-			}
-			if ctx.Err() != nil {
+		if ctx.Err() != nil && err != nil {
+			return
+		}
+		isIdle := errors.Is(err, context.DeadlineExceeded)
+		if err != nil && !isIdle {
+			failures++
+			delay := pollBackoff(r.opts.BaseBackoff, failures)
+			r.opts.Logger.Log(ctx, pollFailureLevel(failures), "poll failed, retrying", "queue", queueName, "attempt", failures, "retry_in", delay.String(), "error", err)
+			if !sleepWithContext(ctx, delay) {
 				return
 			}
-			r.opts.Logger.Error("poll failed", "queue", queueName, "error", err)
-			if !sleepWithContext(ctx, r.opts.BaseBackoff) {
-				return
-			}
+			continue
+		}
+		if failures > 0 {
+			r.opts.Logger.Info("poll recovered", "queue", queueName, "failed_attempts", failures)
+			failures = 0
+		}
+		if isIdle {
 			continue
 		}
 
@@ -140,6 +150,24 @@ func (r *Runner) pollLoop(ctx context.Context, queueName string, handler Handler
 			r.execute(ctx, taskCtx, t, handler)
 		}(task)
 	}
+}
+
+func pollBackoff(base time.Duration, failures int) time.Duration {
+	delay := base
+	for range failures - 1 {
+		if delay >= maxPollBackoff {
+			break
+		}
+		delay *= 2
+	}
+	return min(delay, maxPollBackoff)
+}
+
+func pollFailureLevel(failures int) slog.Level {
+	if failures <= briefPollFailures {
+		return slog.LevelWarn
+	}
+	return slog.LevelError
 }
 
 func (r *Runner) execute(ctx context.Context, taskCtx context.Context, task models.Task, handler Handler) {
