@@ -46,6 +46,7 @@ class MemGoClient:
         agent_id: str = "",
         namespace: str = "",
         expires_at: str = "",
+        occurred_at: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {
@@ -63,6 +64,7 @@ class MemGoClient:
                 agent_id=agent_id,
                 namespace=namespace,
                 expires_at=expires_at,
+                occurred_at=occurred_at,
             )
         )
         return self._request("POST", "/v1/memories", tid, payload)
@@ -140,9 +142,12 @@ class MemGoClient:
         agent_id: str = "",
         namespace: str = "",
         session_id: str = "",
+        occurred_at: str = "",
     ) -> Dict[str, Any]:
         tid = tenant_id or self.tenant_id
         payload: Dict[str, Any] = {"tenant_id": tid, "text": text}
+        if occurred_at:
+            payload["occurred_at"] = occurred_at
         if session_id:
             payload["session_id"] = session_id
         if agent_id:

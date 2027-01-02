@@ -47,6 +47,7 @@ export interface CreateRequest {
   confidence?: number;
   metadata?: Record<string, unknown>;
   expires_at?: string;
+  occurred_at?: string;
 }
 
 export interface CreateResponse {
@@ -129,6 +130,7 @@ export interface ExtractRequest {
   tenant_id?: string;
   agent_id?: string;
   namespace?: string;
+  occurred_at?: string;
   session_id?: string;
   text: string;
 }

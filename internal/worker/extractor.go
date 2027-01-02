@@ -22,7 +22,7 @@ const (
 	defaultMaxExtractedFacts = 20
 	defaultDedupThreshold    = 0.85
 	duplicateCandidates      = 20
-	extractionSystemPrompt   = "Extract durable facts and optional relations as JSON: {\"facts\":[{\"memory_type\":\"profile|preference|skill|semantic|episodic\",\"content\":\"...\",\"importance\":0.8}],\"relations\":[{\"from_index\":0,\"to_index\":1,\"relation_type\":\"RELATED_TO\"}]}. Return only JSON."
+	extractionSystemPrompt   = "Extract durable facts and optional relations as JSON: {\"facts\":[{\"memory_type\":\"profile|preference|skill|semantic|episodic\",\"content\":\"...\",\"importance\":0.8}],\"relations\":[{\"from_index\":0,\"to_index\":1,\"relation_type\":\"RELATED_TO\"}]}. When the text gives a date for something, include that date in the fact. Return only JSON."
 )
 
 var validRelationPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)

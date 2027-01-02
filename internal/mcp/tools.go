@@ -57,6 +57,7 @@ func memoryTools(memories MemoryClient) []tool {
 				"content":     text("The fact to remember, written so it makes sense on its own."),
 				"memory_type": memoryType,
 				"session_id":  text("Conversation this came from. Memories in one session improve each other's recall."),
+				"occurred_at": text("When this was said or happened, as RFC 3339. Words like yesterday are then saved with their real date."),
 			}),
 			run: saveMemory(memories),
 		},
@@ -124,6 +125,7 @@ func saveMemory(memories MemoryClient) func(context.Context, json.RawMessage) (a
 			Content    string         `json:"content"`
 			MemoryType sdk.MemoryType `json:"memory_type"`
 			SessionID  string         `json:"session_id"`
+			OccurredAt *time.Time     `json:"occurred_at"`
 		}
 		if err := errors.Join(decodeArguments(raw, &args), requireText("content", args.Content)); err != nil {
 			return nil, err
@@ -132,7 +134,7 @@ func saveMemory(memories MemoryClient) func(context.Context, json.RawMessage) (a
 			args.MemoryType = sdk.MemoryTypeSemantic
 		}
 		created, err := memories.Create(ctx, sdk.CreateRequest{
-			Content: args.Content, MemoryType: args.MemoryType, SessionID: args.SessionID,
+			Content: args.Content, MemoryType: args.MemoryType, SessionID: args.SessionID, OccurredAt: args.OccurredAt,
 			Importance: defaultImportance, Confidence: defaultConfidence,
 		})
 		if err != nil {

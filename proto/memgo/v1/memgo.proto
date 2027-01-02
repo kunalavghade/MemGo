@@ -39,6 +39,7 @@ message CreateMemoryRequest {
   double confidence = 5;
   string metadata_json = 6;
   string session_id = 7;
+  string occurred_at = 8;
 }
 
 message GetMemoryRequest {

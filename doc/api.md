@@ -31,6 +31,8 @@ curl -sS -X POST http://localhost:8080/v1/memories \
 
 Optional fields: `session_id` (the conversation it came from), `agent_id`, `namespace`, `metadata`, `importance`, `confidence` and `expires_at` (RFC 3339). Send `session_id` and create turns in order when you can: neighbouring turns improve each other's recall. Expired memories are never returned by search.
 
+Send `occurred_at` (RFC 3339, in the speaker's own time zone) when the text was said at a known time. Words like "yesterday", "last month" or "two weeks ago" are then saved with their real date, so `I moved yesterday` becomes `I moved yesterday (7 May 2023)`. The time itself is kept in `metadata.occurred_at`. `POST /v1/memories/extract` accepts it too. English only.
+
 ### Update
 
 ```bash

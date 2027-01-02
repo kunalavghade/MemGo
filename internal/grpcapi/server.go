@@ -61,6 +61,7 @@ type CreateMemoryRequest struct {
 	Confidence float64        `json:"confidence"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
 	SessionID  string         `json:"session_id,omitempty"`
+	OccurredAt string         `json:"occurred_at,omitempty"`
 }
 
 type GetMemoryRequest struct {

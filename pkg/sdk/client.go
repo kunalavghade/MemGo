@@ -103,6 +103,7 @@ type CreateRequest struct {
 	Namespace  string         `json:"namespace,omitempty"`
 	SessionID  string         `json:"session_id,omitempty"`
 	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
+	OccurredAt *time.Time     `json:"occurred_at,omitempty"`
 	MemoryType MemoryType     `json:"memory_type,omitempty"`
 	Content    string         `json:"content"`
 	Importance float64        `json:"importance,omitempty"`
@@ -135,11 +136,12 @@ type DeleteResponse struct {
 }
 
 type ExtractRequest struct {
-	TenantID  string `json:"tenant_id,omitempty"`
-	AgentID   string `json:"agent_id,omitempty"`
-	Namespace string `json:"namespace,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Text      string `json:"text"`
+	TenantID   string     `json:"tenant_id,omitempty"`
+	AgentID    string     `json:"agent_id,omitempty"`
+	Namespace  string     `json:"namespace,omitempty"`
+	SessionID  string     `json:"session_id,omitempty"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
+	Text       string     `json:"text"`
 }
 
 type ExtractResponse struct {

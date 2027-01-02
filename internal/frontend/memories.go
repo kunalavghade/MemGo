@@ -16,6 +16,7 @@ type createMemoryRequest struct {
 	Namespace  string            `json:"namespace,omitempty"`
 	SessionID  string            `json:"session_id,omitempty"`
 	ExpiresAt  *time.Time        `json:"expires_at,omitempty"`
+	OccurredAt *time.Time        `json:"occurred_at,omitempty"`
 	MemoryType models.MemoryType `json:"memory_type"`
 	Content    string            `json:"content"`
 	Importance float64           `json:"importance,omitempty"`
@@ -58,10 +59,10 @@ func (s *Server) handleCreateMemory(w http.ResponseWriter, r *http.Request) {
 		SessionID:  req.SessionID,
 		ExpiresAt:  req.ExpiresAt,
 		MemoryType: req.MemoryType,
-		Content:    s.deps.Masker.Mask(req.Content),
+		Content:    withRealDates(s.deps.Masker.Mask(req.Content), req.OccurredAt),
 		Importance: req.Importance,
 		Confidence: req.Confidence,
-		Metadata:   req.Metadata,
+		Metadata:   withOccurredAt(req.Metadata, req.OccurredAt),
 		Version:    1,
 		CreatedAt:  now,
 		UpdatedAt:  now,

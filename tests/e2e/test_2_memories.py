@@ -41,6 +41,11 @@ class Memories(TenantCase):
         body = {"memory_type": "semantic", "content": "x"}
         self.assertEqual(self.request("POST", "/v1/memories", body, tenant="acme").status, 400)
 
+    def test_relative_dates_are_saved_as_real_dates(self):
+        last = self.remember("Tomas moved house yesterday", occurred_at="2023-05-08T09:00:00+05:30")
+        self.assertEqual(last["memory"]["content"], "Tomas moved house yesterday (7 May 2023)")
+        self.assertEqual(self.found("7 May 2023", last), ["Tomas moved house yesterday (7 May 2023)"])
+
     def test_expired_memories_are_not_found(self):
         soon = datetime.now(timezone.utc) + timedelta(seconds=4)
         last = self.remember("The door code today is 4417", expires_at=soon.isoformat())

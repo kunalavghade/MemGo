@@ -2,16 +2,18 @@ package frontend
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/kunalavghade/MemGo/internal/models"
 )
 
 type extractRequest struct {
-	TenantID  string `json:"tenant_id,omitempty"`
-	AgentID   string `json:"agent_id,omitempty"`
-	Namespace string `json:"namespace,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Text      string `json:"text"`
+	TenantID   string     `json:"tenant_id,omitempty"`
+	AgentID    string     `json:"agent_id,omitempty"`
+	Namespace  string     `json:"namespace,omitempty"`
+	SessionID  string     `json:"session_id,omitempty"`
+	OccurredAt *time.Time `json:"occurred_at,omitempty"`
+	Text       string     `json:"text"`
 }
 
 type extractResponse struct {
@@ -49,7 +51,7 @@ func (s *Server) handleExtractAsync(w http.ResponseWriter, r *http.Request) {
 			"agent_id":   target.agentID,
 			"namespace":  target.namespace,
 			"session_id": req.SessionID,
-			"text":       s.deps.Masker.Mask(req.Text),
+			"text":       datedConversation(s.deps.Masker.Mask(req.Text), req.OccurredAt),
 		},
 	})
 	if err != nil {
