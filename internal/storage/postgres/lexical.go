@@ -65,15 +65,15 @@ func (l *LexicalStore) Search(ctx context.Context, tenantID string, query storag
 			FROM terms AS t
 			JOIN memories AS m ON m.tenant_id = $1 AND m.content_tsv @@ t.term`+scopeSQL+`
 		),
-		corpus AS (
+		corpus AS MATERIALIZED (
 			SELECT COUNT(*)::float8 AS total FROM memories WHERE tenant_id = $1
 		),
-		term_weights AS (
+		term_weights AS MATERIALIZED (
 			SELECT ord, ln(1 + (GREATEST(corpus.total - COUNT(*), 0) + 0.5) / (COUNT(*) + 0.5)) AS idf
 			FROM matches, corpus
 			GROUP BY ord, corpus.total
 		),
-		lengths AS (
+		lengths AS MATERIALIZED (
 			SELECT AVG(len) AS average FROM matches
 		)
 		SELECT matches.id::text,
