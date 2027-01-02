@@ -52,6 +52,7 @@ class BenchClient:
         importance: float = 0.7,
         confidence: float = 0.9,
         session_id: str = "",
+        occurred_at: str = "",
     ) -> Tuple[float, Dict[str, Any]]:
         payload: Dict[str, Any] = {
             "tenant_id": tenant_id,
@@ -64,6 +65,8 @@ class BenchClient:
             payload["metadata"] = metadata
         if session_id:
             payload["session_id"] = session_id
+        if occurred_at:
+            payload["occurred_at"] = occurred_at
         return self._call("POST", "/v1/memories", tenant_id, payload)
 
     def search(

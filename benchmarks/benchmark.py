@@ -17,6 +17,8 @@ from run_locomo import CATEGORY_NAMES, DEFAULT_DATA, DEFAULT_REPORTS, format_tur
 
 ADVERSARIAL = 5
 TOP_K = 10
+ANSWER_MEMORIES = 20
+TURN_TIME_FORMAT = "%I:%M %p on %d %B, %Y"
 QUICK_CONVERSATIONS = 2
 QUICK_ANSWERS = 60
 FULL_ANSWERS = 300
@@ -27,8 +29,10 @@ SAMPLE_SEED = 7
 PREFERRED_ANSWER_MODELS = ("gemma4:latest", "qwen3:latest", "qwen2.5:7b", "qwen2.5:1.5b")
 
 ANSWER_PROMPT = (
-    "Answer the question from the memories only. Each memory starts with the date it was said; "
-    "turn words like yesterday into real dates. Reply with a short phrase and no explanation."
+    "You answer questions about people from saved memories of their conversations. Each memory starts with the date it was said. "
+    "Work out real dates from words like yesterday, last week or next month using that date. Combine several memories when needed "
+    "and list every item that fits. If the memories do not say it directly, give the most likely answer they support. "
+    "Think in at most three short sentences, then write the last line as 'Answer: ' followed by a short phrase."
 )
 JUDGE_PROMPT = (
     "You grade answers. Reply CORRECT if the given answer states the same fact as the expected answer, even if it is "
@@ -47,7 +51,7 @@ class ChatModel:
             "stream": False,
             "think": False,
             "keep_alive": "10m",
-            "options": {"temperature": 0, "num_predict": 120, "num_ctx": 8192},
+            "options": {"temperature": 0, "num_predict": 300, "num_ctx": 8192},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
         request = urllib.request.Request(self.base_url + "/api/chat", data=json.dumps(body).encode())
@@ -108,12 +112,26 @@ def measure_speed(client: BenchClient) -> Dict[str, Dict[str, float]]:
         client.wipe_tenant(tenant)
 
 
+def turn_text(turn: Dict[str, Any]) -> str:
+    text = str(turn.get("text", "")).strip()
+    photo = turn.get("blip_caption")
+    return f"{text} [shares a photo: {photo}]".strip() if photo else text
+
+
+def said_at(date_time: str) -> str:
+    return datetime.strptime(date_time, TURN_TIME_FORMAT).strftime("%Y-%m-%dT%H:%M:%SZ") if date_time else ""
+
+
+def final_answer(reply: str) -> str:
+    return reply.rsplit("Answer:", 1)[-1].strip()
+
+
 def store_conversation(client: BenchClient, tenant: str, conversation: Dict[str, Any]) -> int:
     last_event = 0
     for session in iter_sessions(conversation):
         date = f"[{session['date_time']}] " if session["date_time"] else ""
         for turn in session["turns"]:
-            text = str(turn.get("text", "")).strip()
+            text = turn_text(turn)
             if not text:
                 continue
             _, reply = client.create_memory(
@@ -121,6 +139,7 @@ def store_conversation(client: BenchClient, tenant: str, conversation: Dict[str,
                 format_turn_content(date, turn["speaker"], text, []),
                 metadata={"dia_id": turn["dia_id"]},
                 session_id=session["session_key"],
+                occurred_at=said_at(session["date_time"]),
             )
             assert extract_memory_id(reply)
             last_event = max(last_event, int(reply["event_id"]))
@@ -128,10 +147,10 @@ def store_conversation(client: BenchClient, tenant: str, conversation: Dict[str,
 
 
 def search_question(client: BenchClient, tenant: str, qa: Dict[str, Any]) -> Dict[str, Any]:
-    elapsed, reply = client.search(tenant, qa["question"], TOP_K)
+    elapsed, reply = client.search(tenant, qa["question"], ANSWER_MEMORIES)
     memories = [item["memory"] for item in reply["items"]]
     recall, reciprocal_rank = session_recall_and_rr(
-        split_evidence_ids(qa["evidence"]), [str((memory.get("metadata") or {}).get("dia_id", "")) for memory in memories]
+        split_evidence_ids(qa["evidence"]), [str((memory.get("metadata") or {}).get("dia_id", "")) for memory in memories[:TOP_K]]
     )
     return {
         "category": qa["category"],
@@ -161,7 +180,7 @@ def measure_retrieval(client: BenchClient, conversations: List[Dict[str, Any]]) 
 
 def is_correct(model: ChatModel, result: Dict[str, Any]) -> bool:
     memories = "\n".join(result["memories"])
-    result["answer"] = model.ask(ANSWER_PROMPT, f"Memories:\n{memories}\n\nQuestion: {result['question']}")
+    result["answer"] = final_answer(model.ask(ANSWER_PROMPT, f"Memories:\n{memories}\n\nQuestion: {result['question']}"))
     verdict = model.ask(
         JUDGE_PROMPT, f"Question: {result['question']}\nExpected answer: {result['expected']}\nGiven answer: {result['answer']}"
     )

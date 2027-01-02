@@ -16,13 +16,23 @@ It uses two conversations and 60 graded answers. `--full` uses all ten and 300 a
 - **Finding the right memory** is Recall@10: the share of a question's evidence that appears in the ten results.
 - **Answering correctly** has a local model answer from those results and grades it with the same model. The score depends on that model, so only compare runs that used the same one. Questions with no answer in the conversation are left out.
 
-Full run on 2 January 2027, on an Apple M4 Pro with 24 GB of memory, in about 8 minutes:
+Full run on 2 January 2027, on an Apple M4 Pro with 24 GB of memory. It takes 20 to 30 minutes.
 
 | Measure | Result |
 |---|---|
-| Finding the right memory | Recall@10 80.6%, MRR 0.569, 1,982 questions |
-| Answering correctly | 51.7% of 300 questions, answered and graded by `gemma4:latest` |
-| Search, one at a time | p50 19.0 ms, p95 25.5 ms, including the embedding |
+| Finding the right memory | Recall@10 80.8%, MRR 0.572, 1,982 questions |
+| Answering correctly | 70.3% of 300 questions, answered and graded by `gemma4:latest` |
+| Search, one at a time | p50 19.7 ms, p95 25.7 ms, including the embedding |
+
+What changed the answer score, on 120 questions from conversations 6 to 10, which were not used for tuning. Question types are weighted as in the full dataset:
+
+| Setup | Correct | Date questions |
+|---|---|---|
+| Ten memories, short answer prompt | 57.3% | 43% |
+| The same, with `occurred_at` | 61.7% | 63% |
+| `occurred_at`, photo captions, 20 memories, short reasoning before the answer | 75.1% | 63% |
+
+Only `occurred_at` is a change inside MemGo. The rest is how the app uses it, and the photo captions come with the dataset: MemGo does not read images yet. When the same model was given exactly the right memories instead of searching, it answered 81% of 80 questions, so a stronger model is needed to go far beyond that.
 
 The answer score carries a margin of about 6 points either way at this sample size. Close other heavy programs first: the answer model, Docker and a build together can use up 24 GB.
 

@@ -1,6 +1,6 @@
 import unittest
 
-from benchmark import by_category, measure_answers, render
+from benchmark import by_category, final_answer, measure_answers, render, said_at, turn_text
 
 
 class ScriptedModel:
@@ -24,6 +24,14 @@ class BenchmarkTest(unittest.TestCase):
 
     def test_incorrect_is_not_read_as_correct(self):
         self.assertFalse(measure_answers(ScriptedModel("INCORRECT"), [result(4, 1.0)], 1)[0]["correct"])
+
+    def test_only_the_final_line_is_graded(self):
+        self.assertEqual(final_answer("She said yesterday.\nAnswer: 7 May 2023"), "7 May 2023")
+        self.assertEqual(final_answer("7 May 2023"), "7 May 2023")
+
+    def test_photos_and_times_are_stored(self):
+        self.assertEqual(turn_text({"text": "Look!", "blip_caption": "a red cup"}), "Look! [shares a photo: a red cup]")
+        self.assertEqual(said_at("1:56 pm on 8 May, 2023"), "2023-05-08T13:56:00Z")
 
     def test_report_shows_each_question_type(self):
         rows = by_category([result(4, 1.0), result(4, 0.0), result(2, 1.0)], "recall")
