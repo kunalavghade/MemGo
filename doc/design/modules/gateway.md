@@ -5,7 +5,7 @@
 ## The picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     R["Request"] --> T["Start a timer<br/>and give it an ID"]
     T --> K{"Known<br/>caller?"}
     K -- no --> E1["401"]

@@ -7,7 +7,7 @@ These pages explain MemGo with pictures and plain words. You do not need to know
 ## The map
 
 ```mermaid
-flowchart TB
+flowchart LR
     HLD["The big picture<br/>(high-level design)"]
     HLD --> In["Getting in"]
     HLD --> Core["Keeping memories safe"]

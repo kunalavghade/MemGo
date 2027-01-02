@@ -19,7 +19,7 @@ flowchart TD
 ## Stopping
 
 ```mermaid
-flowchart LR
+flowchart TB
     S["Told to stop"] --> A["Take no new work"] --> B["Finish requests,<br/>hand tasks back"] --> C["Save counters<br/>and traces"] --> D["Exit"]
 ```
 

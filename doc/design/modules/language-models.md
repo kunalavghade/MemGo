@@ -32,7 +32,7 @@ flowchart TB
 ## From question to numbers
 
 ```mermaid
-flowchart LR
+flowchart TB
     Q["Question"] --> C{"Asked<br/>recently?"}
     C -- yes --> V["Reuse the numbers"]
     C -- no --> P["Add the hint this<br/>model expects"]

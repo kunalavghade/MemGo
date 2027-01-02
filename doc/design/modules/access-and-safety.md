@@ -53,7 +53,7 @@ MemGo checks tokens from your sign-in provider. It does not have its own sign-in
 - **Encrypted connections** can be required, including a certificate from each client.
 
 ```mermaid
-flowchart LR
+flowchart TB
     T["Mail me at sam@example.com"] --> M["Masking"] --> S["Mail me at [EMAIL]"] --> DB[("Saved")]
 ```
 

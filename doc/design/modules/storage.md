@@ -43,7 +43,7 @@ erDiagram
 A **profile** names a set of databases and a model. **Rules** pick a profile, and the first match wins.
 
 ```mermaid
-flowchart LR
+flowchart TB
     R["Tenant + kind of memory"] --> A{"Rule 1<br/>matches?"}
     A -- yes --> P1["Profile: fast"]
     A -- no --> B{"Rule 2<br/>matches?"}
@@ -54,7 +54,7 @@ flowchart LR
 ## Moving to another search database
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Add a profile for<br/>the new database"] --> B["Backfill: copy memories<br/>into it from the history"]
     B --> C["You compare it with the old<br/>one on real questions"]
     C --> D["Change the rule"]

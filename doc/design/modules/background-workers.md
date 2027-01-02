@@ -24,7 +24,7 @@ flowchart TB
 Makes one memory findable by meaning, by words and by links. If the memory belongs to a conversation, its meaning is mixed with the two turns before it. "Yes, I love it!" is useless alone, but clear after "Have you tried the new cafe?".
 
 ```mermaid
-flowchart LR
+flowchart TB
     M["Memory"] --> A["Its own meaning"]
     P["The turns before it"] --> B["Meaning in context"]
     A --> X["Blend"]

@@ -31,7 +31,7 @@ Each covers what the other misses. Both run at the same time, so using two costs
 ## How a score is made
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Meaning: half"] --> T(("Main<br/>score"))
     B["Words: half"] --> T
     T --> X["Plus help from conversation<br/>neighbours and links"]
