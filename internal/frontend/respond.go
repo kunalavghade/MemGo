@@ -25,8 +25,13 @@ func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, target any) 
 	return nil
 }
 
+const malformedID = "22P02"
+
 func (s *Server) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	var fromDatabase interface{ SQLState() string }
 	switch {
+	case errors.As(err, &fromDatabase) && fromDatabase.SQLState() == malformedID:
+		writeError(w, http.StatusBadRequest, "tenant_id and memory ids must be UUIDs")
 	case errors.Is(err, errForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, models.ErrQuotaExceeded):

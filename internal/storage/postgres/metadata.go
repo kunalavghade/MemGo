@@ -15,7 +15,7 @@ import (
 )
 
 const memoryColumns = `
-	id::text, tenant_id::text, COALESCE(agent_id::text, ''), COALESCE(namespace, ''), COALESCE(session_id, ''),
+	id::text, tenant_id::text, COALESCE(agent_id, ''), COALESCE(namespace, ''), COALESCE(session_id, ''),
 	memory_type, content, COALESCE(importance, 0), COALESCE(confidence, 0),
 	metadata, version, COALESCE(last_event_id, 0), COALESCE(access_count, 0), last_accessed_at, feedback_score,
 	created_at, updated_at, expires_at`
@@ -39,7 +39,7 @@ func insertMemory(ctx context.Context, q querier, m models.Memory) error {
 			importance, confidence, metadata, version, last_event_id,
 			created_at, updated_at, expires_at, session_id, feedback_score
 		) VALUES (
-			$1, $2, NULLIF($3, '')::uuid, NULLIF($4, ''), $5, $6,
+			$1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6,
 			$7, $8, $9, $10, $11,
 			$12, $13, $14, NULLIF($15, ''), $16
 		)

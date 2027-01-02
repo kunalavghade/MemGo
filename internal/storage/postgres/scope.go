@@ -16,7 +16,7 @@ func scopeFilter(alias string, scope models.SearchScope, args []any) (string, []
 		add("memory_type = $%d", string(scope.MemoryType))
 	}
 	if scope.AgentID != "" {
-		add("agent_id::text = $%d", scope.AgentID)
+		add("agent_id = $%d", scope.AgentID)
 	}
 	if scope.Namespace != "" {
 		add("namespace = $%d", scope.Namespace)

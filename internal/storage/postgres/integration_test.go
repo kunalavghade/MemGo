@@ -497,7 +497,7 @@ func TestIntegrationSearchScope(t *testing.T) {
 	store, tenantID := openTenant(t)
 	ctx := context.Background()
 	past := time.Now().Add(-time.Minute)
-	agentID := testUUID()
+	agentID := "support-bot"
 	wanted := models.Memory{TenantID: tenantID, Content: "tea", MemoryType: models.MemoryTypeProfile, AgentID: agentID, Namespace: "n", SessionID: "s", Metadata: map[string]any{"env": "dev"}}
 	expired, otherSession := wanted, wanted
 	expired.ExpiresAt = &past

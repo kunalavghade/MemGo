@@ -1,7 +1,9 @@
 package frontend_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,5 +86,28 @@ func TestPersonalDataIsMaskedBeforeItIsStored(t *testing.T) {
 	}
 	if !strings.Contains(created.Body.String(), "mail [EMAIL]") || strings.Contains(created.Body.String(), "jane@") {
 		t.Fatalf("stored text was not masked: %s", created.Body)
+	}
+}
+
+type rejectingStore struct{ *memory.Store }
+
+type malformedUUID struct{}
+
+func (malformedUUID) Error() string    { return "invalid input syntax for type uuid" }
+func (malformedUUID) SQLState() string { return "22P02" }
+
+func (rejectingStore) GetByID(context.Context, string, string) (models.Memory, error) {
+	return models.Memory{}, fmt.Errorf("loading memory: %w", malformedUUID{})
+}
+
+func TestMalformedIDIsTheCallersMistake(t *testing.T) {
+	srv := frontend.NewServer(frontend.Dependencies{Metadata: rejectingStore{memory.NewStore()}})
+	t.Cleanup(srv.Close)
+	req := httptest.NewRequest(http.MethodGet, "/v1/memories/not-a-uuid", nil)
+	req.Header.Set("X-Tenant-ID", "acme")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("got status %d body=%s want 400", rec.Code, rec.Body.String())
 	}
 }
